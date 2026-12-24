@@ -10,6 +10,8 @@ godi 所有值得注意的变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### 升级
 
 1. 重新生成所有容器。
@@ -172,7 +174,8 @@ godi 所有值得注意的变更都记录在这里。格式遵循
   作用域内 LIFO 释放、图非法则不产码。
 - 要求 Go 1.27 或更高版本。
 
-[Unreleased]: https://github.com/gonewx/godi/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/gonewx/godi/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gonewx/godi/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gonewx/godi/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/gonewx/godi/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/gonewx/godi/releases/tag/v0.1.0
