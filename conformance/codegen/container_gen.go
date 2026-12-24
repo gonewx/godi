@@ -91,6 +91,7 @@ type Root struct {
 	st_IKeyedServiceWithProvider__scoped_with_provider_    uint8
 	disp                                                   *runtime.Disposer
 	guard                                                  godi.CloseGuard
+	failed                                                 string
 }
 
 var _ godi.Provider = (*Root)(nil)
@@ -103,7 +104,7 @@ func NewRoot() (root *Root, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			_ = r.disp.CloseAll()
-			root, err = nil, godi.BuildError(rec)
+			root, err = nil, godi.ServiceBuildError(r.failed, rec)
 		}
 	}()
 	r.get_FakeService()
@@ -153,11 +154,15 @@ func (r *Root) get_FakeService() fakes.IFakeService {
 	defer func() {
 		if r.st_FakeService != 2 {
 			r.st_FakeService = 0
+			if r.failed == "" {
+				r.failed = "FakeService"
+			}
 		}
 	}()
 	v := fakes.NewFakeService()
 	r.f_FakeService = v
 	r.st_FakeService = 2
+	r.failed = ""
 	return v
 }
 
@@ -172,11 +177,15 @@ func (r *Root) get_FakeConsumer() fakes.IFakeConsumer {
 	defer func() {
 		if r.st_FakeConsumer != 2 {
 			r.st_FakeConsumer = 0
+			if r.failed == "" {
+				r.failed = "FakeConsumer"
+			}
 		}
 	}()
 	v := fakes.NewFakeConsumer(r.get_FakeService())
 	r.f_FakeConsumer = v
 	r.st_FakeConsumer = 2
+	r.failed = ""
 	return v
 }
 
@@ -191,12 +200,16 @@ func (r *Root) get_FakeDisposableSingleton() fakes.IFakeDisposableSingleton {
 	defer func() {
 		if r.st_FakeDisposableSingleton != 2 {
 			r.st_FakeDisposableSingleton = 0
+			if r.failed == "" {
+				r.failed = "FakeDisposableSingleton"
+			}
 		}
 	}()
 	v := fakes.NewFakeDisposableSingleton()
 	r.f_FakeDisposableSingleton = v
 	r.disp.TrackAny(v)
 	r.st_FakeDisposableSingleton = 2
+	r.failed = ""
 	return v
 }
 
@@ -211,11 +224,15 @@ func (r *Root) get_PocoClass() fakes.IPocoClass {
 	defer func() {
 		if r.st_PocoClass != 2 {
 			r.st_PocoClass = 0
+			if r.failed == "" {
+				r.failed = "PocoClass"
+			}
 		}
 	}()
 	v := fakes.NewPocoClass()
 	r.f_PocoClass = v
 	r.st_PocoClass = 2
+	r.failed = ""
 	return v
 }
 
@@ -230,11 +247,15 @@ func (r *Root) get_ClassImplementingIterable() fakes.IClassImplementingIterable 
 	defer func() {
 		if r.st_ClassImplementingIterable != 2 {
 			r.st_ClassImplementingIterable = 0
+			if r.failed == "" {
+				r.failed = "ClassImplementingIterable"
+			}
 		}
 	}()
 	v := fakes.NewClassImplementingIterable()
 	r.f_ClassImplementingIterable = v
 	r.st_ClassImplementingIterable = 2
+	r.failed = ""
 	return v
 }
 
@@ -249,11 +270,15 @@ func (r *Root) get_ClassInheritingAbstract() fakes.IClassInheritingAbstract {
 	defer func() {
 		if r.st_ClassInheritingAbstract != 2 {
 			r.st_ClassInheritingAbstract = 0
+			if r.failed == "" {
+				r.failed = "ClassInheritingAbstract"
+			}
 		}
 	}()
 	v := fakes.NewClassInheritingAbstract()
 	r.f_ClassInheritingAbstract = v
 	r.st_ClassInheritingAbstract = 2
+	r.failed = ""
 	return v
 }
 
@@ -268,11 +293,15 @@ func (r *Root) get_GenSlotA() fakes.IGenSlotA {
 	defer func() {
 		if r.st_GenSlotA != 2 {
 			r.st_GenSlotA = 0
+			if r.failed == "" {
+				r.failed = "GenSlotA"
+			}
 		}
 	}()
 	v := fakes.NewGenSlotA()
 	r.f_GenSlotA = v
 	r.st_GenSlotA = 2
+	r.failed = ""
 	return v
 }
 
@@ -287,11 +316,15 @@ func (r *Root) get_GenSlotB() fakes.IGenSlotB {
 	defer func() {
 		if r.st_GenSlotB != 2 {
 			r.st_GenSlotB = 0
+			if r.failed == "" {
+				r.failed = "GenSlotB"
+			}
 		}
 	}()
 	v := fakes.NewGenSlotB()
 	r.f_GenSlotB = v
 	r.st_GenSlotB = 2
+	r.failed = ""
 	return v
 }
 
@@ -306,11 +339,15 @@ func (r *Root) get_AnyKeyServiceA() fakes.IAnyKeyService {
 	defer func() {
 		if r.st_AnyKeyServiceA != 2 {
 			r.st_AnyKeyServiceA = 0
+			if r.failed == "" {
+				r.failed = "AnyKeyServiceA"
+			}
 		}
 	}()
 	v := fakes.NewAnyKeyServiceA()
 	r.f_AnyKeyServiceA = v
 	r.st_AnyKeyServiceA = 2
+	r.failed = ""
 	return v
 }
 
@@ -325,11 +362,15 @@ func (r *Root) get_StructFakeService() fakes.IStructFakeService {
 	defer func() {
 		if r.st_StructFakeService != 2 {
 			r.st_StructFakeService = 0
+			if r.failed == "" {
+				r.failed = "StructFakeService"
+			}
 		}
 	}()
 	v := fakes.NewStructFakeService()
 	r.f_StructFakeService = v
 	r.st_StructFakeService = 2
+	r.failed = ""
 	return v
 }
 
@@ -344,11 +385,15 @@ func (r *Root) get_StructConsumer() fakes.IStructConsumer {
 	defer func() {
 		if r.st_StructConsumer != 2 {
 			r.st_StructConsumer = 0
+			if r.failed == "" {
+				r.failed = "StructConsumer"
+			}
 		}
 	}()
 	v := fakes.NewStructConsumer(r.get_StructFakeService())
 	r.f_StructConsumer = v
 	r.st_StructConsumer = 2
+	r.failed = ""
 	return v
 }
 
@@ -363,11 +408,15 @@ func (r *Root) get_StructFakeOne() fakes.IStructFakeMultipleService {
 	defer func() {
 		if r.st_StructFakeOne != 2 {
 			r.st_StructFakeOne = 0
+			if r.failed == "" {
+				r.failed = "StructFakeOne"
+			}
 		}
 	}()
 	v := fakes.NewStructFakeOne()
 	r.f_StructFakeOne = v
 	r.st_StructFakeOne = 2
+	r.failed = ""
 	return v
 }
 
@@ -382,11 +431,15 @@ func (r *Root) get_StructFakeTwo() fakes.IStructFakeMultipleService {
 	defer func() {
 		if r.st_StructFakeTwo != 2 {
 			r.st_StructFakeTwo = 0
+			if r.failed == "" {
+				r.failed = "StructFakeTwo"
+			}
 		}
 	}()
 	v := fakes.NewStructFakeTwo()
 	r.f_StructFakeTwo = v
 	r.st_StructFakeTwo = 2
+	r.failed = ""
 	return v
 }
 
@@ -401,11 +454,15 @@ func (r *Root) get_SelfComparable() fakes.ISelfComparable {
 	defer func() {
 		if r.st_SelfComparable != 2 {
 			r.st_SelfComparable = 0
+			if r.failed == "" {
+				r.failed = "SelfComparable"
+			}
 		}
 	}()
 	v := fakes.NewSelfComparable()
 	r.f_SelfComparable = v
 	r.st_SelfComparable = 2
+	r.failed = ""
 	return v
 }
 
@@ -420,11 +477,15 @@ func (r *Root) get_FakeReplaceFinalTwo() fakes.IFakeReplaceFinalService {
 	defer func() {
 		if r.st_FakeReplaceFinalTwo != 2 {
 			r.st_FakeReplaceFinalTwo = 0
+			if r.failed == "" {
+				r.failed = "FakeReplaceFinalTwo"
+			}
 		}
 	}()
 	v := fakes.NewFakeReplaceFinalTwo()
 	r.f_FakeReplaceFinalTwo = v
 	r.st_FakeReplaceFinalTwo = 2
+	r.failed = ""
 	return v
 }
 
@@ -439,11 +500,15 @@ func (r *Root) get_FakeReplaceFinalOne() fakes.IFakeReplaceFinalService {
 	defer func() {
 		if r.st_FakeReplaceFinalOne != 2 {
 			r.st_FakeReplaceFinalOne = 0
+			if r.failed == "" {
+				r.failed = "FakeReplaceFinalOne"
+			}
 		}
 	}()
 	v := fakes.NewFakeReplaceFinalOne()
 	r.f_FakeReplaceFinalOne = v
 	r.st_FakeReplaceFinalOne = 2
+	r.failed = ""
 	return v
 }
 
@@ -458,6 +523,9 @@ func (r *Root) get_IFakeInstanceService() fakes.IFakeInstanceService {
 	defer func() {
 		if r.st_IFakeInstanceService != 2 {
 			r.st_IFakeInstanceService = 0
+			if r.failed == "" {
+				r.failed = "IFakeInstanceService"
+			}
 		}
 	}()
 	v := (func(p godi.Provider) fakes.IFakeInstanceService {
@@ -466,6 +534,7 @@ func (r *Root) get_IFakeInstanceService() fakes.IFakeInstanceService {
 	r.f_IFakeInstanceService = v
 	r.disp.TrackAny(v)
 	r.st_IFakeInstanceService = 2
+	r.failed = ""
 	return v
 }
 
@@ -480,6 +549,9 @@ func (r *Root) get_IFakeFormBDisposableSingleton() fakes.IFakeFormBDisposableSin
 	defer func() {
 		if r.st_IFakeFormBDisposableSingleton != 2 {
 			r.st_IFakeFormBDisposableSingleton = 0
+			if r.failed == "" {
+				r.failed = "IFakeFormBDisposableSingleton"
+			}
 		}
 	}()
 	v := (func(p godi.Provider) fakes.IFakeFormBDisposableSingleton {
@@ -488,6 +560,7 @@ func (r *Root) get_IFakeFormBDisposableSingleton() fakes.IFakeFormBDisposableSin
 	r.f_IFakeFormBDisposableSingleton = v
 	r.disp.TrackAny(v)
 	r.st_IFakeFormBDisposableSingleton = 2
+	r.failed = ""
 	return v
 }
 
@@ -502,11 +575,15 @@ func (r *Root) get_MixedSingletonFirst() fakes.IMixedA {
 	defer func() {
 		if r.st_MixedSingletonFirst != 2 {
 			r.st_MixedSingletonFirst = 0
+			if r.failed == "" {
+				r.failed = "MixedSingletonFirst"
+			}
 		}
 	}()
 	v := fakes.NewMixedSingletonFirst()
 	r.f_MixedSingletonFirst = v
 	r.st_MixedSingletonFirst = 2
+	r.failed = ""
 	return v
 }
 
@@ -521,11 +598,15 @@ func (r *Root) get_MixedSingletonLast() fakes.IMixedB {
 	defer func() {
 		if r.st_MixedSingletonLast != 2 {
 			r.st_MixedSingletonLast = 0
+			if r.failed == "" {
+				r.failed = "MixedSingletonLast"
+			}
 		}
 	}()
 	v := fakes.NewMixedSingletonLast()
 	r.f_MixedSingletonLast = v
 	r.st_MixedSingletonLast = 2
+	r.failed = ""
 	return v
 }
 
@@ -540,11 +621,15 @@ func (r *Root) get_KeyedServiceOne__service1_() fakes.IKeyedService {
 	defer func() {
 		if r.st_KeyedServiceOne__service1_ != 2 {
 			r.st_KeyedServiceOne__service1_ = 0
+			if r.failed == "" {
+				r.failed = "KeyedServiceOne#\"service1\""
+			}
 		}
 	}()
 	v := fakes.NewKeyedServiceOne()
 	r.f_KeyedServiceOne__service1_ = v
 	r.st_KeyedServiceOne__service1_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -559,11 +644,15 @@ func (r *Root) get_KeyedServiceTwo__service2_() fakes.IKeyedService {
 	defer func() {
 		if r.st_KeyedServiceTwo__service2_ != 2 {
 			r.st_KeyedServiceTwo__service2_ = 0
+			if r.failed == "" {
+				r.failed = "KeyedServiceTwo#\"service2\""
+			}
 		}
 	}()
 	v := fakes.NewKeyedServiceTwo()
 	r.f_KeyedServiceTwo__service2_ = v
 	r.st_KeyedServiceTwo__service2_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -578,11 +667,15 @@ func (r *Root) get_KeyedServiceOne__both_() fakes.IKeyedService {
 	defer func() {
 		if r.st_KeyedServiceOne__both_ != 2 {
 			r.st_KeyedServiceOne__both_ = 0
+			if r.failed == "" {
+				r.failed = "KeyedServiceOne#\"both\""
+			}
 		}
 	}()
 	v := fakes.NewKeyedServiceOne()
 	r.f_KeyedServiceOne__both_ = v
 	r.st_KeyedServiceOne__both_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -597,11 +690,15 @@ func (r *Root) get_KeyedServiceTwo__both_() fakes.IKeyedService {
 	defer func() {
 		if r.st_KeyedServiceTwo__both_ != 2 {
 			r.st_KeyedServiceTwo__both_ = 0
+			if r.failed == "" {
+				r.failed = "KeyedServiceTwo#\"both\""
+			}
 		}
 	}()
 	v := fakes.NewKeyedServiceTwo()
 	r.f_KeyedServiceTwo__both_ = v
 	r.st_KeyedServiceTwo__both_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -616,11 +713,15 @@ func (r *Root) get_KeyedServiceOne__singleton_factory_() fakes.IKeyedService {
 	defer func() {
 		if r.st_KeyedServiceOne__singleton_factory_ != 2 {
 			r.st_KeyedServiceOne__singleton_factory_ = 0
+			if r.failed == "" {
+				r.failed = "KeyedServiceOne#\"singleton-factory\""
+			}
 		}
 	}()
 	v := fakes.NewKeyedServiceOne()
 	r.f_KeyedServiceOne__singleton_factory_ = v
 	r.st_KeyedServiceOne__singleton_factory_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -635,6 +736,9 @@ func (r *Root) get_IKeyedServiceWithDep__with_dep_() fakes.IKeyedServiceWithDep 
 	defer func() {
 		if r.st_IKeyedServiceWithDep__with_dep_ != 2 {
 			r.st_IKeyedServiceWithDep__with_dep_ = 0
+			if r.failed == "" {
+				r.failed = "IKeyedServiceWithDep#\"with-dep\""
+			}
 		}
 	}()
 	v := (func(p godi.Provider) fakes.IKeyedServiceWithDep {
@@ -647,6 +751,7 @@ func (r *Root) get_IKeyedServiceWithDep__with_dep_() fakes.IKeyedServiceWithDep 
 	r.f_IKeyedServiceWithDep__with_dep_ = v
 	r.disp.TrackAny(v)
 	r.st_IKeyedServiceWithDep__with_dep_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -661,6 +766,9 @@ func (r *Root) get_IKeyedServiceWithKey__injected_key_() fakes.IKeyedServiceWith
 	defer func() {
 		if r.st_IKeyedServiceWithKey__injected_key_ != 2 {
 			r.st_IKeyedServiceWithKey__injected_key_ = 0
+			if r.failed == "" {
+				r.failed = "IKeyedServiceWithKey#\"injected-key\""
+			}
 		}
 	}()
 	v := (func(p godi.Provider) fakes.IKeyedServiceWithKey {
@@ -669,6 +777,7 @@ func (r *Root) get_IKeyedServiceWithKey__injected_key_() fakes.IKeyedServiceWith
 	r.f_IKeyedServiceWithKey__injected_key_ = v
 	r.disp.TrackAny(v)
 	r.st_IKeyedServiceWithKey__injected_key_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -683,6 +792,9 @@ func (r *Root) get_IKeyedServiceWithDep__missing_dep_() fakes.IKeyedServiceWithD
 	defer func() {
 		if r.st_IKeyedServiceWithDep__missing_dep_ != 2 {
 			r.st_IKeyedServiceWithDep__missing_dep_ = 0
+			if r.failed == "" {
+				r.failed = "IKeyedServiceWithDep#\"missing-dep\""
+			}
 		}
 	}()
 	v := (func(p godi.Provider) fakes.IKeyedServiceWithDep {
@@ -695,6 +807,7 @@ func (r *Root) get_IKeyedServiceWithDep__missing_dep_() fakes.IKeyedServiceWithD
 	r.f_IKeyedServiceWithDep__missing_dep_ = v
 	r.disp.TrackAny(v)
 	r.st_IKeyedServiceWithDep__missing_dep_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -709,6 +822,9 @@ func (r *Root) get_IKeyedServiceWithProvider__with_provider_() fakes.IKeyedServi
 	defer func() {
 		if r.st_IKeyedServiceWithProvider__with_provider_ != 2 {
 			r.st_IKeyedServiceWithProvider__with_provider_ = 0
+			if r.failed == "" {
+				r.failed = "IKeyedServiceWithProvider#\"with-provider\""
+			}
 		}
 	}()
 	v := (func(p godi.Provider) fakes.IKeyedServiceWithProvider {
@@ -717,6 +833,7 @@ func (r *Root) get_IKeyedServiceWithProvider__with_provider_() fakes.IKeyedServi
 	r.f_IKeyedServiceWithProvider__with_provider_ = v
 	r.disp.TrackAny(v)
 	r.st_IKeyedServiceWithProvider__with_provider_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -731,11 +848,15 @@ func (r *Root) get_AnyKeyServiceA__alpha_() fakes.IAnyKeyService {
 	defer func() {
 		if r.st_AnyKeyServiceA__alpha_ != 2 {
 			r.st_AnyKeyServiceA__alpha_ = 0
+			if r.failed == "" {
+				r.failed = "AnyKeyServiceA#\"alpha\""
+			}
 		}
 	}()
 	v := fakes.NewAnyKeyServiceA()
 	r.f_AnyKeyServiceA__alpha_ = v
 	r.st_AnyKeyServiceA__alpha_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -750,11 +871,15 @@ func (r *Root) get_AnyKeyServiceB__beta_() fakes.IAnyKeyService {
 	defer func() {
 		if r.st_AnyKeyServiceB__beta_ != 2 {
 			r.st_AnyKeyServiceB__beta_ = 0
+			if r.failed == "" {
+				r.failed = "AnyKeyServiceB#\"beta\""
+			}
 		}
 	}()
 	v := fakes.NewAnyKeyServiceB()
 	r.f_AnyKeyServiceB__beta_ = v
 	r.st_AnyKeyServiceB__beta_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -769,6 +894,9 @@ func (r *Root) get_IAnyKeyService__alpha_() fakes.IAnyKeyService {
 	defer func() {
 		if r.st_IAnyKeyService__alpha_ != 2 {
 			r.st_IAnyKeyService__alpha_ = 0
+			if r.failed == "" {
+				r.failed = "IAnyKeyService#\"alpha\""
+			}
 		}
 	}()
 	v := (func(p godi.Provider) fakes.IAnyKeyService {
@@ -777,6 +905,7 @@ func (r *Root) get_IAnyKeyService__alpha_() fakes.IAnyKeyService {
 	r.f_IAnyKeyService__alpha_ = v
 	r.disp.TrackAny(v)
 	r.st_IAnyKeyService__alpha_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -791,11 +920,15 @@ func (r *Root) get_FakeOpenGenericService_fakes_IFakeService__gen_key_() fakes.I
 	defer func() {
 		if r.st_FakeOpenGenericService_fakes_IFakeService__gen_key_ != 2 {
 			r.st_FakeOpenGenericService_fakes_IFakeService__gen_key_ = 0
+			if r.failed == "" {
+				r.failed = "FakeOpenGenericService_fakes_IFakeService#\"gen-key\""
+			}
 		}
 	}()
 	v := fakes.NewFakeOpenGenericService[fakes.IFakeService](r.get_FakeService())
 	r.f_FakeOpenGenericService_fakes_IFakeService__gen_key_ = v
 	r.st_FakeOpenGenericService_fakes_IFakeService__gen_key_ = 2
+	r.failed = ""
 	return v
 }
 
@@ -902,112 +1035,190 @@ func (r *Root) get_IKeyedServiceWithProvider__scoped_with_provider_() fakes.IKey
 }
 
 func (r *Root) NewFakeTransientService() fakes.IFakeTransientService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTransientService()
 }
 
 func (r *Root) NewFakeTransientWithScopedDep() fakes.IFakeTransientWithScopedDep {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTransientWithScopedDep(r.get_FakeScopedService())
 }
 
 func (r *Root) NewFakeDisposableTransient() fakes.IFakeDisposableTransient {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := fakes.NewFakeDisposableTransient()
 	r.disp.TrackAny(v)
 	return v
 }
 
 func (r *Root) NewFakeOneMultipleService() fakes.IFakeMultipleService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOneMultipleService()
 }
 
 func (r *Root) NewFakeTwoMultipleService() fakes.IFakeMultipleService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTwoMultipleService()
 }
 
 func (r *Root) NewFakeOuterService() fakes.IFakeOuterService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOuterService(r.get_FakeService(), []fakes.IFakeMultipleService{r.NewFakeOneMultipleService(), r.NewFakeTwoMultipleService()})
 }
 
 func (r *Root) NewFakeOpenGenericService_fakes_IFakeService() fakes.IFakeOpenGenericService[fakes.IFakeService] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IFakeService](r.get_FakeService())
 }
 
 func (r *Root) NewFakeOpenGenericService_fakes_IFakeConsumer() fakes.IFakeOpenGenericService[fakes.IFakeConsumer] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IFakeConsumer](r.get_FakeConsumer())
 }
 
 func (r *Root) NewFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IPocoClass](r.get_PocoClass())
 }
 
 func (r *Root) NewFakeOpenGenericService_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IClassImplementingIterable](r.get_ClassImplementingIterable())
 }
 
 func (r *Root) NewFakeOpenGenericService_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IClassInheritingAbstract](r.get_ClassInheritingAbstract())
 }
 
 func (r *Root) NewConstrainedFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewConstrainedFakeOpenGenericService[fakes.IPocoClass](r.get_PocoClass())
 }
 
 func (r *Root) NewClassWithInterfaceConstraint_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClassWithInterfaceConstraint[fakes.IClassImplementingIterable](r.get_ClassImplementingIterable())
 }
 
 func (r *Root) NewClassWithAbstractClassConstraint_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClassWithAbstractClassConstraint[fakes.IClassInheritingAbstract](r.get_ClassInheritingAbstract())
 }
 
 func (r *Root) NewFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IGenSlotA](r.get_GenSlotA())
 }
 
 func (r *Root) NewClosedFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClosedFakeOpenGenericService[fakes.IGenSlotA]()
 }
 
 func (r *Root) NewClosedFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClosedFakeOpenGenericService[fakes.IGenSlotB]()
 }
 
 func (r *Root) NewFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IGenSlotB](r.get_GenSlotB())
 }
 
 func (r *Root) NewInstanceFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewInstanceFakeOpenGenericService[fakes.IGenSlotB]()
 }
 
 func (r *Root) NewClassWithSelfReferencingConstraint_fakes_ISelfComparable() fakes.IFakeOpenGenericService[fakes.ISelfComparable] {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClassWithSelfReferencingConstraint[fakes.ISelfComparable](r.get_SelfComparable())
 }
 
 func (r *Root) NewFakeAsyncOnlyDisposable() *fakes.FakeAsyncOnlyDisposable {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := fakes.NewFakeAsyncOnlyDisposable()
 	r.disp.TrackAny(v)
 	return v
 }
 
 func (r *Root) NewFakeSyncAsyncDisposable() *fakes.FakeSyncAsyncDisposable {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := fakes.NewFakeSyncAsyncDisposable()
 	r.disp.TrackAny(v)
 	return v
 }
 
 func (r *Root) NewMixedTransientLast() fakes.IMixedA {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewMixedTransientLast()
 }
 
 func (r *Root) NewMixedTransientFirst() fakes.IMixedB {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewMixedTransientFirst()
 }
 
 func (r *Root) NewKeyedServiceOne__transient_() fakes.IKeyedService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewKeyedServiceOne()
 }
 
 func (r *Root) NewIKeyedService__transient_factory_() fakes.IKeyedService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := (func(p godi.Provider) fakes.IKeyedService {
 		return fakes.NewKeyedServiceOne()
 	})(r)
@@ -1015,57 +1226,145 @@ func (r *Root) NewIKeyedService__transient_factory_() fakes.IKeyedService {
 	return v
 }
 
-func (r *Root) FakeService() fakes.IFakeService { return r.get_FakeService() }
+func (r *Root) FakeService() fakes.IFakeService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_FakeService()
+}
 
-func (r *Root) FakeConsumer() fakes.IFakeConsumer { return r.get_FakeConsumer() }
+func (r *Root) FakeConsumer() fakes.IFakeConsumer {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_FakeConsumer()
+}
 
 func (r *Root) FakeDisposableSingleton() fakes.IFakeDisposableSingleton {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return r.get_FakeDisposableSingleton()
 }
 
-func (r *Root) PocoClass() fakes.IPocoClass { return r.get_PocoClass() }
+func (r *Root) PocoClass() fakes.IPocoClass {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_PocoClass()
+}
 
 func (r *Root) ClassImplementingIterable() fakes.IClassImplementingIterable {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return r.get_ClassImplementingIterable()
 }
 
 func (r *Root) ClassInheritingAbstract() fakes.IClassInheritingAbstract {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return r.get_ClassInheritingAbstract()
 }
 
-func (r *Root) GenSlotA() fakes.IGenSlotA { return r.get_GenSlotA() }
+func (r *Root) GenSlotA() fakes.IGenSlotA {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_GenSlotA()
+}
 
-func (r *Root) GenSlotB() fakes.IGenSlotB { return r.get_GenSlotB() }
+func (r *Root) GenSlotB() fakes.IGenSlotB {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_GenSlotB()
+}
 
-func (r *Root) AnyKeyServiceA() fakes.IAnyKeyService { return r.get_AnyKeyServiceA() }
+func (r *Root) AnyKeyServiceA() fakes.IAnyKeyService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_AnyKeyServiceA()
+}
 
-func (r *Root) StructFakeService() fakes.IStructFakeService { return r.get_StructFakeService() }
+func (r *Root) StructFakeService() fakes.IStructFakeService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_StructFakeService()
+}
 
-func (r *Root) StructConsumer() fakes.IStructConsumer { return r.get_StructConsumer() }
+func (r *Root) StructConsumer() fakes.IStructConsumer {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_StructConsumer()
+}
 
-func (r *Root) StructFakeOne() fakes.IStructFakeMultipleService { return r.get_StructFakeOne() }
+func (r *Root) StructFakeOne() fakes.IStructFakeMultipleService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_StructFakeOne()
+}
 
-func (r *Root) StructFakeTwo() fakes.IStructFakeMultipleService { return r.get_StructFakeTwo() }
+func (r *Root) StructFakeTwo() fakes.IStructFakeMultipleService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_StructFakeTwo()
+}
 
-func (r *Root) SelfComparable() fakes.ISelfComparable { return r.get_SelfComparable() }
+func (r *Root) SelfComparable() fakes.ISelfComparable {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_SelfComparable()
+}
 
 func (r *Root) FakeReplaceFinalTwo() fakes.IFakeReplaceFinalService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return r.get_FakeReplaceFinalTwo()
 }
 
 func (r *Root) FakeReplaceFinalOne() fakes.IFakeReplaceFinalService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return r.get_FakeReplaceFinalOne()
 }
 
-func (r *Root) IFakeInstanceService() fakes.IFakeInstanceService { return r.get_IFakeInstanceService() }
+func (r *Root) IFakeInstanceService() fakes.IFakeInstanceService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_IFakeInstanceService()
+}
 
 func (r *Root) IFakeFormBDisposableSingleton() fakes.IFakeFormBDisposableSingleton {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return r.get_IFakeFormBDisposableSingleton()
 }
 
-func (r *Root) MixedSingletonFirst() fakes.IMixedA { return r.get_MixedSingletonFirst() }
+func (r *Root) MixedSingletonFirst() fakes.IMixedA {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_MixedSingletonFirst()
+}
 
-func (r *Root) MixedSingletonLast() fakes.IMixedB { return r.get_MixedSingletonLast() }
+func (r *Root) MixedSingletonLast() fakes.IMixedB {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_MixedSingletonLast()
+}
 
 func (r *Root) FakeScopedService() fakes.IFakeScopedService {
 	if r.guard.Closed() {
@@ -2068,112 +2367,190 @@ func (s *scope) get_IKeyedServiceWithProvider__scoped_with_provider_() fakes.IKe
 }
 
 func (s *scope) NewFakeTransientService() fakes.IFakeTransientService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTransientService()
 }
 
 func (s *scope) NewFakeTransientWithScopedDep() fakes.IFakeTransientWithScopedDep {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTransientWithScopedDep(s.get_FakeScopedService())
 }
 
 func (s *scope) NewFakeDisposableTransient() fakes.IFakeDisposableTransient {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := fakes.NewFakeDisposableTransient()
 	s.disp.TrackAny(v)
 	return v
 }
 
 func (s *scope) NewFakeOneMultipleService() fakes.IFakeMultipleService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOneMultipleService()
 }
 
 func (s *scope) NewFakeTwoMultipleService() fakes.IFakeMultipleService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTwoMultipleService()
 }
 
 func (s *scope) NewFakeOuterService() fakes.IFakeOuterService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOuterService(s.root.get_FakeService(), []fakes.IFakeMultipleService{s.NewFakeOneMultipleService(), s.NewFakeTwoMultipleService()})
 }
 
 func (s *scope) NewFakeOpenGenericService_fakes_IFakeService() fakes.IFakeOpenGenericService[fakes.IFakeService] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IFakeService](s.root.get_FakeService())
 }
 
 func (s *scope) NewFakeOpenGenericService_fakes_IFakeConsumer() fakes.IFakeOpenGenericService[fakes.IFakeConsumer] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IFakeConsumer](s.root.get_FakeConsumer())
 }
 
 func (s *scope) NewFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IPocoClass](s.root.get_PocoClass())
 }
 
 func (s *scope) NewFakeOpenGenericService_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IClassImplementingIterable](s.root.get_ClassImplementingIterable())
 }
 
 func (s *scope) NewFakeOpenGenericService_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IClassInheritingAbstract](s.root.get_ClassInheritingAbstract())
 }
 
 func (s *scope) NewConstrainedFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewConstrainedFakeOpenGenericService[fakes.IPocoClass](s.root.get_PocoClass())
 }
 
 func (s *scope) NewClassWithInterfaceConstraint_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClassWithInterfaceConstraint[fakes.IClassImplementingIterable](s.root.get_ClassImplementingIterable())
 }
 
 func (s *scope) NewClassWithAbstractClassConstraint_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClassWithAbstractClassConstraint[fakes.IClassInheritingAbstract](s.root.get_ClassInheritingAbstract())
 }
 
 func (s *scope) NewFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IGenSlotA](s.root.get_GenSlotA())
 }
 
 func (s *scope) NewClosedFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClosedFakeOpenGenericService[fakes.IGenSlotA]()
 }
 
 func (s *scope) NewClosedFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClosedFakeOpenGenericService[fakes.IGenSlotB]()
 }
 
 func (s *scope) NewFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOpenGenericService[fakes.IGenSlotB](s.root.get_GenSlotB())
 }
 
 func (s *scope) NewInstanceFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewInstanceFakeOpenGenericService[fakes.IGenSlotB]()
 }
 
 func (s *scope) NewClassWithSelfReferencingConstraint_fakes_ISelfComparable() fakes.IFakeOpenGenericService[fakes.ISelfComparable] {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewClassWithSelfReferencingConstraint[fakes.ISelfComparable](s.root.get_SelfComparable())
 }
 
 func (s *scope) NewFakeAsyncOnlyDisposable() *fakes.FakeAsyncOnlyDisposable {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := fakes.NewFakeAsyncOnlyDisposable()
 	s.disp.TrackAny(v)
 	return v
 }
 
 func (s *scope) NewFakeSyncAsyncDisposable() *fakes.FakeSyncAsyncDisposable {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := fakes.NewFakeSyncAsyncDisposable()
 	s.disp.TrackAny(v)
 	return v
 }
 
 func (s *scope) NewMixedTransientLast() fakes.IMixedA {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewMixedTransientLast()
 }
 
 func (s *scope) NewMixedTransientFirst() fakes.IMixedB {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewMixedTransientFirst()
 }
 
 func (s *scope) NewKeyedServiceOne__transient_() fakes.IKeyedService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewKeyedServiceOne()
 }
 
 func (s *scope) NewIKeyedService__transient_factory_() fakes.IKeyedService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := (func(p godi.Provider) fakes.IKeyedService {
 		return fakes.NewKeyedServiceOne()
 	})(s)
@@ -2181,59 +2558,145 @@ func (s *scope) NewIKeyedService__transient_factory_() fakes.IKeyedService {
 	return v
 }
 
-func (s *scope) FakeService() fakes.IFakeService { return s.root.get_FakeService() }
+func (s *scope) FakeService() fakes.IFakeService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_FakeService()
+}
 
-func (s *scope) FakeConsumer() fakes.IFakeConsumer { return s.root.get_FakeConsumer() }
+func (s *scope) FakeConsumer() fakes.IFakeConsumer {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_FakeConsumer()
+}
 
 func (s *scope) FakeDisposableSingleton() fakes.IFakeDisposableSingleton {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return s.root.get_FakeDisposableSingleton()
 }
 
-func (s *scope) PocoClass() fakes.IPocoClass { return s.root.get_PocoClass() }
+func (s *scope) PocoClass() fakes.IPocoClass {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_PocoClass()
+}
 
 func (s *scope) ClassImplementingIterable() fakes.IClassImplementingIterable {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return s.root.get_ClassImplementingIterable()
 }
 
 func (s *scope) ClassInheritingAbstract() fakes.IClassInheritingAbstract {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return s.root.get_ClassInheritingAbstract()
 }
 
-func (s *scope) GenSlotA() fakes.IGenSlotA { return s.root.get_GenSlotA() }
+func (s *scope) GenSlotA() fakes.IGenSlotA {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_GenSlotA()
+}
 
-func (s *scope) GenSlotB() fakes.IGenSlotB { return s.root.get_GenSlotB() }
+func (s *scope) GenSlotB() fakes.IGenSlotB {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_GenSlotB()
+}
 
-func (s *scope) AnyKeyServiceA() fakes.IAnyKeyService { return s.root.get_AnyKeyServiceA() }
+func (s *scope) AnyKeyServiceA() fakes.IAnyKeyService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_AnyKeyServiceA()
+}
 
-func (s *scope) StructFakeService() fakes.IStructFakeService { return s.root.get_StructFakeService() }
+func (s *scope) StructFakeService() fakes.IStructFakeService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_StructFakeService()
+}
 
-func (s *scope) StructConsumer() fakes.IStructConsumer { return s.root.get_StructConsumer() }
+func (s *scope) StructConsumer() fakes.IStructConsumer {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_StructConsumer()
+}
 
-func (s *scope) StructFakeOne() fakes.IStructFakeMultipleService { return s.root.get_StructFakeOne() }
+func (s *scope) StructFakeOne() fakes.IStructFakeMultipleService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_StructFakeOne()
+}
 
-func (s *scope) StructFakeTwo() fakes.IStructFakeMultipleService { return s.root.get_StructFakeTwo() }
+func (s *scope) StructFakeTwo() fakes.IStructFakeMultipleService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_StructFakeTwo()
+}
 
-func (s *scope) SelfComparable() fakes.ISelfComparable { return s.root.get_SelfComparable() }
+func (s *scope) SelfComparable() fakes.ISelfComparable {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_SelfComparable()
+}
 
 func (s *scope) FakeReplaceFinalTwo() fakes.IFakeReplaceFinalService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return s.root.get_FakeReplaceFinalTwo()
 }
 
 func (s *scope) FakeReplaceFinalOne() fakes.IFakeReplaceFinalService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return s.root.get_FakeReplaceFinalOne()
 }
 
 func (s *scope) IFakeInstanceService() fakes.IFakeInstanceService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return s.root.get_IFakeInstanceService()
 }
 
 func (s *scope) IFakeFormBDisposableSingleton() fakes.IFakeFormBDisposableSingleton {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return s.root.get_IFakeFormBDisposableSingleton()
 }
 
-func (s *scope) MixedSingletonFirst() fakes.IMixedA { return s.root.get_MixedSingletonFirst() }
+func (s *scope) MixedSingletonFirst() fakes.IMixedA {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_MixedSingletonFirst()
+}
 
-func (s *scope) MixedSingletonLast() fakes.IMixedB { return s.root.get_MixedSingletonLast() }
+func (s *scope) MixedSingletonLast() fakes.IMixedB {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_MixedSingletonLast()
+}
 
 func (s *scope) FakeScopedService() fakes.IFakeScopedService {
 	if s.guard.Closed() || s.root.guard.Closed() {

@@ -69,6 +69,12 @@ type Service struct {
 	// AsyncDisposable (a both-disposable); genlib emits disp.TrackAny for either,
 	// which dispatches on the dynamic type at run time.
 	AsyncDisposable bool
+	// Positional records that another registration has the same base name and the
+	// same type, so the __<n> suffix that tells them apart depends only on source
+	// position. genlib exports no accessor for such a service: adding a
+	// registration elsewhere could make the accessor return another instance
+	// without any compile error.
+	Positional bool
 	// Key holds the key expression source text for keyed registrations (AD-17).
 	// Empty = unkeyed service. The generator reads this from the AST via
 	// format.Node and emits it as a case expression in the keyed switch.

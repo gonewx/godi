@@ -111,7 +111,7 @@ func TestGenerateDeps_PropagatesCtorError(t *testing.T) {
 	accessor := methodBody(t, code, "func (r *Root) get_Fallible(")
 	testutil.True(t, strings.Contains(accessor, "v, err := svc.NewFallible()\n\tif err != nil {\n\t\tpanic(err)\n\t}"),
 		"error-returning ctor must use comma-err form and panic with the error:\n"+accessor)
-	testutil.True(t, strings.Contains(methodBody(t, code, "func NewRoot("), "root, err = nil, godi.BuildError(rec)"),
+	testutil.True(t, strings.Contains(methodBody(t, code, "func NewRoot("), "root, err = nil, godi.ServiceBuildError(r.failed, rec)"),
 		"a trailing-error ctor must propagate the error up from NewRoot")
 }
 

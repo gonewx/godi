@@ -14,6 +14,7 @@ type Root struct {
 	f_FakeService  fakes.IFakeService
 	st_FakeService uint8
 	guard          godi.CloseGuard
+	failed         string
 }
 
 var _ godi.Provider = (*Root)(nil)
@@ -24,7 +25,7 @@ func NewRoot() (root *Root, err error) {
 	r := &Root{}
 	defer func() {
 		if rec := recover(); rec != nil {
-			root, err = nil, godi.BuildError(rec)
+			root, err = nil, godi.ServiceBuildError(r.failed, rec)
 		}
 	}()
 	r.get_FakeService()
@@ -42,27 +43,45 @@ func (r *Root) get_FakeService() fakes.IFakeService {
 	defer func() {
 		if r.st_FakeService != 2 {
 			r.st_FakeService = 0
+			if r.failed == "" {
+				r.failed = "FakeService"
+			}
 		}
 	}()
 	v := fakes.NewFakeService()
 	r.f_FakeService = v
 	r.st_FakeService = 2
+	r.failed = ""
 	return v
 }
 
 func (r *Root) NewFakeOneMultipleService() fakes.IFakeMultipleService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOneMultipleService()
 }
 
 func (r *Root) NewFakeTwoMultipleService() fakes.IFakeMultipleService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTwoMultipleService()
 }
 
 func (r *Root) NewFakeOuterService() fakes.IFakeOuterService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOuterService(r.get_FakeService(), []fakes.IFakeMultipleService{r.NewFakeOneMultipleService(), r.NewFakeTwoMultipleService()})
 }
 
-func (r *Root) FakeService() fakes.IFakeService { return r.get_FakeService() }
+func (r *Root) FakeService() fakes.IFakeService {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_FakeService()
+}
 
 func (r *Root) Get[T any]() (T, bool) {
 	v := r.GetService(reflect.TypeFor[T]())
@@ -243,18 +262,32 @@ func (s *scope) Close() error {
 }
 
 func (s *scope) NewFakeOneMultipleService() fakes.IFakeMultipleService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOneMultipleService()
 }
 
 func (s *scope) NewFakeTwoMultipleService() fakes.IFakeMultipleService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeTwoMultipleService()
 }
 
 func (s *scope) NewFakeOuterService() fakes.IFakeOuterService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return fakes.NewFakeOuterService(s.root.get_FakeService(), []fakes.IFakeMultipleService{s.NewFakeOneMultipleService(), s.NewFakeTwoMultipleService()})
 }
 
-func (s *scope) FakeService() fakes.IFakeService { return s.root.get_FakeService() }
+func (s *scope) FakeService() fakes.IFakeService {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_FakeService()
+}
 
 func (s *scope) Get[T any]() (T, bool) {
 	v := s.GetService(reflect.TypeFor[T]())

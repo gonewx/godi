@@ -28,6 +28,13 @@ func TestBuildError_WrapsErrorsAndValues(t *testing.T) {
 		t.Fatalf("unexpected BuildError text: %q", wrapped.Error())
 	}
 
+	named := godi.ServiceBuildError("DB", cycle)
+	if !errors.Is(named, cycle) || named.Error() != "godi: container build failed: constructing DB: "+cycle.Error() {
+		t.Fatalf("ServiceBuildError = %q, want it to name DB and wrap the cause", named)
+	}
+	if got := godi.ServiceBuildError("", "boom").Error(); got != "godi: container build failed: boom" {
+		t.Fatalf("ServiceBuildError without a service = %q", got)
+	}
 	if got := godi.BuildError("boom").Error(); got != "godi: container build failed: boom" {
 		t.Fatalf("BuildError(non-error) = %q", got)
 	}

@@ -16,6 +16,7 @@ type Root struct {
 	f_Request  svc.IRequest
 	st_Request uint8
 	guard      godi.CloseGuard
+	failed     string
 }
 
 var _ godi.Provider = (*Root)(nil)
@@ -26,7 +27,7 @@ func NewRoot() (root *Root, err error) {
 	r := &Root{}
 	defer func() {
 		if rec := recover(); rec != nil {
-			root, err = nil, godi.BuildError(rec)
+			root, err = nil, godi.ServiceBuildError(r.failed, rec)
 		}
 	}()
 	r.get_Logger()
@@ -44,11 +45,15 @@ func (r *Root) get_Logger() *svc.Logger {
 	defer func() {
 		if r.st_Logger != 2 {
 			r.st_Logger = 0
+			if r.failed == "" {
+				r.failed = "Logger"
+			}
 		}
 	}()
 	v := svc.NewLogger()
 	r.f_Logger = v
 	r.st_Logger = 2
+	r.failed = ""
 	return v
 }
 
@@ -72,10 +77,18 @@ func (r *Root) get_Request() svc.IRequest {
 }
 
 func (r *Root) NewWidget() svc.IWidget {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return svc.NewWidget(r.get_Request())
 }
 
-func (r *Root) Logger() *svc.Logger { return r.get_Logger() }
+func (r *Root) Logger() *svc.Logger {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_Logger()
+}
 
 func (r *Root) Request() svc.IRequest {
 	if r.guard.Closed() {
@@ -284,10 +297,18 @@ func (s *scope) get_Request() svc.IRequest {
 }
 
 func (s *scope) NewWidget() svc.IWidget {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	return svc.NewWidget(s.get_Request())
 }
 
-func (s *scope) Logger() *svc.Logger { return s.root.get_Logger() }
+func (s *scope) Logger() *svc.Logger {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_Logger()
+}
 
 func (s *scope) Request() svc.IRequest {
 	if s.guard.Closed() || s.root.guard.Closed() {

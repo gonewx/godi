@@ -17,6 +17,7 @@ type Root struct {
 	st_Widget uint8
 	disp      *runtime.Disposer
 	guard     godi.CloseGuard
+	failed    string
 }
 
 var _ godi.Provider = (*Root)(nil)
@@ -29,7 +30,7 @@ func NewRoot() (root *Root, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			_ = r.disp.CloseAll()
-			root, err = nil, godi.BuildError(rec)
+			root, err = nil, godi.ServiceBuildError(r.failed, rec)
 		}
 	}()
 	r.get_Widget()
@@ -47,16 +48,25 @@ func (r *Root) get_Widget() svc.IWidget {
 	defer func() {
 		if r.st_Widget != 2 {
 			r.st_Widget = 0
+			if r.failed == "" {
+				r.failed = "Widget"
+			}
 		}
 	}()
 	v := (func(p godi.Provider) svc.IWidget { return svc.NewWidget() })(r)
 	r.f_Widget = v
 	r.disp.TrackAny(v)
 	r.st_Widget = 2
+	r.failed = ""
 	return v
 }
 
-func (r *Root) Widget() svc.IWidget { return r.get_Widget() }
+func (r *Root) Widget() svc.IWidget {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_Widget()
+}
 
 func (r *Root) Get[T any]() (T, bool) {
 	v := r.GetService(reflect.TypeFor[T]())
@@ -193,7 +203,12 @@ func (s *scope) Close() error {
 	return s.guard.Close(func() error { return nil })
 }
 
-func (s *scope) Widget() svc.IWidget { return s.root.get_Widget() }
+func (s *scope) Widget() svc.IWidget {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_Widget()
+}
 
 func (s *scope) Get[T any]() (T, bool) {
 	v := s.GetService(reflect.TypeFor[T]())
