@@ -1884,12 +1884,17 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 	return nil
 }
 
-func (r *Root) CreateScope() godi.Scope {
+// NewScope opens a child scope. Unlike CreateScope it returns the concrete type,
+// which has the typed accessors.
+func (r *Root) NewScope() *RootScope {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return &scope{root: r, disp: runtime.NewDisposer()}
+	return &RootScope{root: r, disp: runtime.NewDisposer()}
 }
+
+// CreateScope is NewScope for callers that only know godi.Provider.
+func (r *Root) CreateScope() godi.Scope { return r.NewScope() }
 
 func (r *Root) Close() error {
 	return r.guard.Close(func() error { return r.disp.CloseAll() })
@@ -1899,7 +1904,8 @@ func (r *Root) CloseAsync(ctx context.Context) error {
 	return r.guard.Close(func() error { return r.disp.CloseAllAsync(ctx) })
 }
 
-type scope struct {
+// RootScope is a child scope of Root: scoped services have one instance in each.
+type RootScope struct {
 	root                                                *Root
 	f_FakeScopedService                                 fakes.IFakeScopedService
 	st_FakeScopedService                                uint8
@@ -1915,9 +1921,9 @@ type scope struct {
 	guard                                               godi.CloseGuard
 }
 
-var _ godi.Scope = (*scope)(nil)
+var _ godi.Scope = (*RootScope)(nil)
 
-func (s *scope) GetService(t reflect.Type) any {
+func (s *RootScope) GetService(t reflect.Type) any {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -1998,7 +2004,7 @@ func (s *scope) GetService(t reflect.Type) any {
 	return nil
 }
 
-func (s *scope) IsService(t reflect.Type) bool {
+func (s *RootScope) IsService(t reflect.Type) bool {
 	switch rootTypeIndex[t] {
 	case 1: // fakes.IFakeService
 		return true
@@ -2076,11 +2082,11 @@ func (s *scope) IsService(t reflect.Type) bool {
 	return false
 }
 
-func (s *scope) IsKeyedService(t reflect.Type, key any) bool {
+func (s *RootScope) IsKeyedService(t reflect.Type, key any) bool {
 	return s.root.IsKeyedService(t, key)
 }
 
-func (s *scope) GetKeyedService(t reflect.Type, key any) any {
+func (s *RootScope) GetKeyedService(t reflect.Type, key any) any {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -2143,7 +2149,7 @@ func (s *scope) GetKeyedService(t reflect.Type, key any) any {
 	return nil
 }
 
-func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
+func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -2294,22 +2300,27 @@ func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
 	return nil
 }
 
-func (s *scope) CreateScope() godi.Scope {
+// NewScope opens a child scope. Unlike CreateScope it returns the concrete type,
+// which has the typed accessors.
+func (s *RootScope) NewScope() *RootScope {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return &scope{root: s.root, disp: runtime.NewDisposer()}
+	return &RootScope{root: s.root, disp: runtime.NewDisposer()}
 }
 
-func (s *scope) Close() error {
+// CreateScope is NewScope for callers that only know godi.Provider.
+func (s *RootScope) CreateScope() godi.Scope { return s.NewScope() }
+
+func (s *RootScope) Close() error {
 	return s.guard.Close(func() error { return s.disp.CloseAll() })
 }
 
-func (s *scope) CloseAsync(ctx context.Context) error {
+func (s *RootScope) CloseAsync(ctx context.Context) error {
 	return s.guard.Close(func() error { return s.disp.CloseAllAsync(ctx) })
 }
 
-func (s *scope) get_FakeScopedService() fakes.IFakeScopedService {
+func (s *RootScope) get_FakeScopedService() fakes.IFakeScopedService {
 	if s.st_FakeScopedService == 2 {
 		return s.f_FakeScopedService
 	}
@@ -2328,7 +2339,7 @@ func (s *scope) get_FakeScopedService() fakes.IFakeScopedService {
 	return v
 }
 
-func (s *scope) get_FakeDisposableScoped() fakes.IFakeDisposableScoped {
+func (s *RootScope) get_FakeDisposableScoped() fakes.IFakeDisposableScoped {
 	if s.st_FakeDisposableScoped == 2 {
 		return s.f_FakeDisposableScoped
 	}
@@ -2348,7 +2359,7 @@ func (s *scope) get_FakeDisposableScoped() fakes.IFakeDisposableScoped {
 	return v
 }
 
-func (s *scope) get_IFakeFormBDisposableScoped() fakes.IFakeFormBDisposableScoped {
+func (s *RootScope) get_IFakeFormBDisposableScoped() fakes.IFakeFormBDisposableScoped {
 	if s.st_IFakeFormBDisposableScoped == 2 {
 		return s.f_IFakeFormBDisposableScoped
 	}
@@ -2370,7 +2381,7 @@ func (s *scope) get_IFakeFormBDisposableScoped() fakes.IFakeFormBDisposableScope
 	return v
 }
 
-func (s *scope) get_KeyedServiceOne__scoped_() fakes.IKeyedService {
+func (s *RootScope) get_KeyedServiceOne__scoped_() fakes.IKeyedService {
 	if s.st_KeyedServiceOne__scoped_ == 2 {
 		return s.f_KeyedServiceOne__scoped_
 	}
@@ -2389,7 +2400,7 @@ func (s *scope) get_KeyedServiceOne__scoped_() fakes.IKeyedService {
 	return v
 }
 
-func (s *scope) get_IKeyedServiceWithProvider__scoped_with_provider_() fakes.IKeyedServiceWithProvider {
+func (s *RootScope) get_IKeyedServiceWithProvider__scoped_with_provider_() fakes.IKeyedServiceWithProvider {
 	if s.st_IKeyedServiceWithProvider__scoped_with_provider_ == 2 {
 		return s.f_IKeyedServiceWithProvider__scoped_with_provider_
 	}
@@ -2411,21 +2422,21 @@ func (s *scope) get_IKeyedServiceWithProvider__scoped_with_provider_() fakes.IKe
 	return v
 }
 
-func (s *scope) NewFakeTransientService() fakes.IFakeTransientService {
+func (s *RootScope) NewFakeTransientService() fakes.IFakeTransientService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeTransientService()
 }
 
-func (s *scope) NewFakeTransientWithScopedDep() fakes.IFakeTransientWithScopedDep {
+func (s *RootScope) NewFakeTransientWithScopedDep() fakes.IFakeTransientWithScopedDep {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeTransientWithScopedDep(s.get_FakeScopedService())
 }
 
-func (s *scope) NewFakeDisposableTransient() fakes.IFakeDisposableTransient {
+func (s *RootScope) NewFakeDisposableTransient() fakes.IFakeDisposableTransient {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -2434,126 +2445,126 @@ func (s *scope) NewFakeDisposableTransient() fakes.IFakeDisposableTransient {
 	return v
 }
 
-func (s *scope) NewFakeOneMultipleService() fakes.IFakeMultipleService {
+func (s *RootScope) NewFakeOneMultipleService() fakes.IFakeMultipleService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOneMultipleService()
 }
 
-func (s *scope) NewFakeTwoMultipleService() fakes.IFakeMultipleService {
+func (s *RootScope) NewFakeTwoMultipleService() fakes.IFakeMultipleService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeTwoMultipleService()
 }
 
-func (s *scope) NewFakeOuterService() fakes.IFakeOuterService {
+func (s *RootScope) NewFakeOuterService() fakes.IFakeOuterService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOuterService(s.root.get_FakeService(), []fakes.IFakeMultipleService{s.NewFakeOneMultipleService(), s.NewFakeTwoMultipleService()})
 }
 
-func (s *scope) NewFakeOpenGenericService_fakes_IFakeService() fakes.IFakeOpenGenericService[fakes.IFakeService] {
+func (s *RootScope) NewFakeOpenGenericService_fakes_IFakeService() fakes.IFakeOpenGenericService[fakes.IFakeService] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOpenGenericService[fakes.IFakeService](s.root.get_FakeService())
 }
 
-func (s *scope) NewFakeOpenGenericService_fakes_IFakeConsumer() fakes.IFakeOpenGenericService[fakes.IFakeConsumer] {
+func (s *RootScope) NewFakeOpenGenericService_fakes_IFakeConsumer() fakes.IFakeOpenGenericService[fakes.IFakeConsumer] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOpenGenericService[fakes.IFakeConsumer](s.root.get_FakeConsumer())
 }
 
-func (s *scope) NewFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
+func (s *RootScope) NewFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOpenGenericService[fakes.IPocoClass](s.root.get_PocoClass())
 }
 
-func (s *scope) NewFakeOpenGenericService_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
+func (s *RootScope) NewFakeOpenGenericService_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOpenGenericService[fakes.IClassImplementingIterable](s.root.get_ClassImplementingIterable())
 }
 
-func (s *scope) NewFakeOpenGenericService_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
+func (s *RootScope) NewFakeOpenGenericService_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOpenGenericService[fakes.IClassInheritingAbstract](s.root.get_ClassInheritingAbstract())
 }
 
-func (s *scope) NewConstrainedFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
+func (s *RootScope) NewConstrainedFakeOpenGenericService_fakes_IPocoClass() fakes.IFakeOpenGenericService[fakes.IPocoClass] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewConstrainedFakeOpenGenericService[fakes.IPocoClass](s.root.get_PocoClass())
 }
 
-func (s *scope) NewClassWithInterfaceConstraint_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
+func (s *RootScope) NewClassWithInterfaceConstraint_fakes_IClassImplementingIterable() fakes.IFakeOpenGenericService[fakes.IClassImplementingIterable] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewClassWithInterfaceConstraint[fakes.IClassImplementingIterable](s.root.get_ClassImplementingIterable())
 }
 
-func (s *scope) NewClassWithAbstractClassConstraint_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
+func (s *RootScope) NewClassWithAbstractClassConstraint_fakes_IClassInheritingAbstract() fakes.IFakeOpenGenericService[fakes.IClassInheritingAbstract] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewClassWithAbstractClassConstraint[fakes.IClassInheritingAbstract](s.root.get_ClassInheritingAbstract())
 }
 
-func (s *scope) NewFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
+func (s *RootScope) NewFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOpenGenericService[fakes.IGenSlotA](s.root.get_GenSlotA())
 }
 
-func (s *scope) NewClosedFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
+func (s *RootScope) NewClosedFakeOpenGenericService_fakes_IGenSlotA() fakes.IFakeOpenGenericService[fakes.IGenSlotA] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewClosedFakeOpenGenericService[fakes.IGenSlotA]()
 }
 
-func (s *scope) NewClosedFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+func (s *RootScope) NewClosedFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewClosedFakeOpenGenericService[fakes.IGenSlotB]()
 }
 
-func (s *scope) NewFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+func (s *RootScope) NewFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewFakeOpenGenericService[fakes.IGenSlotB](s.root.get_GenSlotB())
 }
 
-func (s *scope) NewInstanceFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
+func (s *RootScope) NewInstanceFakeOpenGenericService_fakes_IGenSlotB() fakes.IFakeOpenGenericService[fakes.IGenSlotB] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewInstanceFakeOpenGenericService[fakes.IGenSlotB]()
 }
 
-func (s *scope) NewClassWithSelfReferencingConstraint_fakes_ISelfComparable() fakes.IFakeOpenGenericService[fakes.ISelfComparable] {
+func (s *RootScope) NewClassWithSelfReferencingConstraint_fakes_ISelfComparable() fakes.IFakeOpenGenericService[fakes.ISelfComparable] {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewClassWithSelfReferencingConstraint[fakes.ISelfComparable](s.root.get_SelfComparable())
 }
 
-func (s *scope) NewFakeAsyncOnlyDisposable() *fakes.FakeAsyncOnlyDisposable {
+func (s *RootScope) NewFakeAsyncOnlyDisposable() *fakes.FakeAsyncOnlyDisposable {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -2562,7 +2573,7 @@ func (s *scope) NewFakeAsyncOnlyDisposable() *fakes.FakeAsyncOnlyDisposable {
 	return v
 }
 
-func (s *scope) NewFakeSyncAsyncDisposable() *fakes.FakeSyncAsyncDisposable {
+func (s *RootScope) NewFakeSyncAsyncDisposable() *fakes.FakeSyncAsyncDisposable {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -2571,28 +2582,28 @@ func (s *scope) NewFakeSyncAsyncDisposable() *fakes.FakeSyncAsyncDisposable {
 	return v
 }
 
-func (s *scope) NewMixedTransientLast() fakes.IMixedA {
+func (s *RootScope) NewMixedTransientLast() fakes.IMixedA {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewMixedTransientLast()
 }
 
-func (s *scope) NewMixedTransientFirst() fakes.IMixedB {
+func (s *RootScope) NewMixedTransientFirst() fakes.IMixedB {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewMixedTransientFirst()
 }
 
-func (s *scope) NewKeyedServiceOne__transient_() fakes.IKeyedService {
+func (s *RootScope) NewKeyedServiceOne__transient_() fakes.IKeyedService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return fakes.NewKeyedServiceOne()
 }
 
-func (s *scope) NewIKeyedService__transient_factory_() fakes.IKeyedService {
+func (s *RootScope) NewIKeyedService__transient_factory_() fakes.IKeyedService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -2603,168 +2614,168 @@ func (s *scope) NewIKeyedService__transient_factory_() fakes.IKeyedService {
 	return v
 }
 
-func (s *scope) FakeService() fakes.IFakeService {
+func (s *RootScope) FakeService() fakes.IFakeService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_FakeService()
 }
 
-func (s *scope) FakeConsumer() fakes.IFakeConsumer {
+func (s *RootScope) FakeConsumer() fakes.IFakeConsumer {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_FakeConsumer()
 }
 
-func (s *scope) FakeDisposableSingleton() fakes.IFakeDisposableSingleton {
+func (s *RootScope) FakeDisposableSingleton() fakes.IFakeDisposableSingleton {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_FakeDisposableSingleton()
 }
 
-func (s *scope) PocoClass() fakes.IPocoClass {
+func (s *RootScope) PocoClass() fakes.IPocoClass {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_PocoClass()
 }
 
-func (s *scope) ClassImplementingIterable() fakes.IClassImplementingIterable {
+func (s *RootScope) ClassImplementingIterable() fakes.IClassImplementingIterable {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_ClassImplementingIterable()
 }
 
-func (s *scope) ClassInheritingAbstract() fakes.IClassInheritingAbstract {
+func (s *RootScope) ClassInheritingAbstract() fakes.IClassInheritingAbstract {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_ClassInheritingAbstract()
 }
 
-func (s *scope) GenSlotA() fakes.IGenSlotA {
+func (s *RootScope) GenSlotA() fakes.IGenSlotA {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_GenSlotA()
 }
 
-func (s *scope) GenSlotB() fakes.IGenSlotB {
+func (s *RootScope) GenSlotB() fakes.IGenSlotB {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_GenSlotB()
 }
 
-func (s *scope) AnyKeyServiceA() fakes.IAnyKeyService {
+func (s *RootScope) AnyKeyServiceA() fakes.IAnyKeyService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_AnyKeyServiceA()
 }
 
-func (s *scope) StructFakeService() fakes.IStructFakeService {
+func (s *RootScope) StructFakeService() fakes.IStructFakeService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_StructFakeService()
 }
 
-func (s *scope) StructConsumer() fakes.IStructConsumer {
+func (s *RootScope) StructConsumer() fakes.IStructConsumer {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_StructConsumer()
 }
 
-func (s *scope) StructFakeOne() fakes.IStructFakeMultipleService {
+func (s *RootScope) StructFakeOne() fakes.IStructFakeMultipleService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_StructFakeOne()
 }
 
-func (s *scope) StructFakeTwo() fakes.IStructFakeMultipleService {
+func (s *RootScope) StructFakeTwo() fakes.IStructFakeMultipleService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_StructFakeTwo()
 }
 
-func (s *scope) SelfComparable() fakes.ISelfComparable {
+func (s *RootScope) SelfComparable() fakes.ISelfComparable {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_SelfComparable()
 }
 
-func (s *scope) FakeReplaceFinalTwo() fakes.IFakeReplaceFinalService {
+func (s *RootScope) FakeReplaceFinalTwo() fakes.IFakeReplaceFinalService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_FakeReplaceFinalTwo()
 }
 
-func (s *scope) FakeReplaceFinalOne() fakes.IFakeReplaceFinalService {
+func (s *RootScope) FakeReplaceFinalOne() fakes.IFakeReplaceFinalService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_FakeReplaceFinalOne()
 }
 
-func (s *scope) IFakeInstanceService() fakes.IFakeInstanceService {
+func (s *RootScope) IFakeInstanceService() fakes.IFakeInstanceService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_IFakeInstanceService()
 }
 
-func (s *scope) IFakeFormBDisposableSingleton() fakes.IFakeFormBDisposableSingleton {
+func (s *RootScope) IFakeFormBDisposableSingleton() fakes.IFakeFormBDisposableSingleton {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_IFakeFormBDisposableSingleton()
 }
 
-func (s *scope) MixedSingletonFirst() fakes.IMixedA {
+func (s *RootScope) MixedSingletonFirst() fakes.IMixedA {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_MixedSingletonFirst()
 }
 
-func (s *scope) MixedSingletonLast() fakes.IMixedB {
+func (s *RootScope) MixedSingletonLast() fakes.IMixedB {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_MixedSingletonLast()
 }
 
-func (s *scope) FakeScopedService() fakes.IFakeScopedService {
+func (s *RootScope) FakeScopedService() fakes.IFakeScopedService {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.get_FakeScopedService()
 }
 
-func (s *scope) FakeDisposableScoped() fakes.IFakeDisposableScoped {
+func (s *RootScope) FakeDisposableScoped() fakes.IFakeDisposableScoped {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.get_FakeDisposableScoped()
 }
 
-func (s *scope) IFakeFormBDisposableScoped() fakes.IFakeFormBDisposableScoped {
+func (s *RootScope) IFakeFormBDisposableScoped() fakes.IFakeFormBDisposableScoped {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.get_IFakeFormBDisposableScoped()
 }
 
-func (s *scope) Get[T any]() (T, bool) {
+func (s *RootScope) Get[T any]() (T, bool) {
 	v := s.GetService(reflect.TypeFor[T]())
 	if v == nil {
 		var zero T
@@ -2774,7 +2785,7 @@ func (s *scope) Get[T any]() (T, bool) {
 	return t, ok
 }
 
-func (s *scope) GetRequired[T any]() T {
+func (s *RootScope) GetRequired[T any]() T {
 	if v, ok := s.Get[T](); ok {
 		return v
 	}

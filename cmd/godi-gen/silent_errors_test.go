@@ -626,8 +626,8 @@ func TestClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	open := root.CreateScope().(*scope)
-	closed := root.CreateScope().(*scope)
+	open := root.CreateScope().(*RootScope)
+	closed := root.CreateScope().(*RootScope)
 	if err := closed.Close(); err != nil {
 		t.Fatal(err)
 	}

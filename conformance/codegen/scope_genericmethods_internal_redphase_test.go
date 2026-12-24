@@ -27,8 +27,8 @@ func TestScope_Get_Scoped_ReturnsOwnInstance_NotRoot(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = root.Close() })
 
-	sc, ok := root.CreateScope().(*scope)
-	testutil.True(t, ok, "CreateScope() must return the concrete *scope type")
+	sc, ok := root.CreateScope().(*RootScope)
+	testutil.True(t, ok, "CreateScope() must return the concrete *RootScope type")
 	t.Cleanup(func() { _ = sc.Close() })
 
 	got, hit := sc.Get[fakes.IFakeScopedService]()
@@ -49,8 +49,8 @@ func TestScope_Get_Scoped_MatchesFreeFunction(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = root.Close() })
 
-	sc, ok := root.CreateScope().(*scope)
-	testutil.True(t, ok, "CreateScope() must return the concrete *scope type")
+	sc, ok := root.CreateScope().(*RootScope)
+	testutil.True(t, ok, "CreateScope() must return the concrete *RootScope type")
 	t.Cleanup(func() { _ = sc.Close() })
 
 	methodVal, methodOk := sc.Get[fakes.IFakeScopedService]()
@@ -76,8 +76,8 @@ func TestScope_Get_Transient_FreshEachCall(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = root.Close() })
 
-	sc, ok := root.CreateScope().(*scope)
-	testutil.True(t, ok, "CreateScope() must return the concrete *scope type")
+	sc, ok := root.CreateScope().(*RootScope)
+	testutil.True(t, ok, "CreateScope() must return the concrete *RootScope type")
 	t.Cleanup(func() { _ = sc.Close() })
 
 	first, ok1 := sc.Get[fakes.IFakeTransientService]()
@@ -97,8 +97,8 @@ func TestScope_Get_Singleton_ForwardsToRoot(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = root.Close() })
 
-	sc, ok := root.CreateScope().(*scope)
-	testutil.True(t, ok, "CreateScope() must return the concrete *scope type")
+	sc, ok := root.CreateScope().(*RootScope)
+	testutil.True(t, ok, "CreateScope() must return the concrete *RootScope type")
 	t.Cleanup(func() { _ = sc.Close() })
 
 	scopeVal, scopeOk := sc.Get[fakes.IFakeService]()
@@ -115,8 +115,8 @@ func TestScope_GetRequired_Miss_Panics(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = root.Close() })
 
-	sc, ok := root.CreateScope().(*scope)
-	testutil.True(t, ok, "CreateScope() must return the concrete *scope type")
+	sc, ok := root.CreateScope().(*RootScope)
+	testutil.True(t, ok, "CreateScope() must return the concrete *RootScope type")
 	t.Cleanup(func() { _ = sc.Close() })
 
 	recovered := testutil.Panics(t, func() {

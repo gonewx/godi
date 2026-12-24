@@ -61,12 +61,12 @@ func TestGenerate_MixedLifetime_GetServiceReturnsLastRegistered(t *testing.T) {
 
 	rootGet := methodBody(t, code, "func (r *Root) GetService(")
 	testutil.Equal(t, caseBranch(t, rootGet, "\t", mixed), "return r.NewT()")
-	scopeGet := methodBody(t, code, "func (s *scope) GetService(")
+	scopeGet := methodBody(t, code, "func (s *RootScope) GetService(")
 	testutil.Equal(t, caseBranch(t, scopeGet, "\t", mixed), "return s.NewT()")
 
 	rootAll := methodBody(t, code, "func (r *Root) GetKeyedServices(")
 	testutil.Equal(t, caseBranch(t, rootAll, "\t\t", mixed), "return []any{r.get_S(), r.NewT()}")
-	scopeAll := methodBody(t, code, "func (s *scope) GetKeyedServices(")
+	scopeAll := methodBody(t, code, "func (s *RootScope) GetKeyedServices(")
 	testutil.Equal(t, caseBranch(t, scopeAll, "\t\t", mixed), "return []any{s.root.get_S(), s.NewT()}")
 
 	// Keyed: (svc.IKeyed, "k") is scoped KC then transient KT; (svc.IKeyed,
@@ -77,7 +77,7 @@ func TestGenerate_MixedLifetime_GetServiceReturnsLastRegistered(t *testing.T) {
 	rootKeyed := methodBody(t, code, "func (r *Root) GetKeyedService(")
 	testutil.Equal(t, keyBranch(rootKeyed, `"k"`), "return r.NewKT__k_()")
 	testutil.Equal(t, keyBranch(rootKeyed, `"r"`), "return r.get_KC2__r_()")
-	scopeKeyed := methodBody(t, code, "func (s *scope) GetKeyedService(")
+	scopeKeyed := methodBody(t, code, "func (s *RootScope) GetKeyedService(")
 	testutil.Equal(t, keyBranch(scopeKeyed, `"k"`), "return s.NewKT__k_()")
 	testutil.Equal(t, keyBranch(scopeKeyed, `"r"`), "return s.get_KC2__r_()")
 	concreteKeys := func(body string) string {

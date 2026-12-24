@@ -47,13 +47,8 @@ func DeclaredNames(root string) []string {
 	return []string{root, "New" + root, scopeName(root), typeIndexName(root)}
 }
 
-// scopeName and typeIndexName derive the unexported names from root's.
-func scopeName(root string) string {
-	if root == DefaultRootName {
-		return "scope"
-	}
-	return lowerFirst(root) + "Scope"
-}
+// scopeName and typeIndexName derive the other names from root's.
+func scopeName(root string) string { return root + "Scope" }
 
 func typeIndexName(root string) string { return lowerFirst(root) + "TypeIndex" }
 
@@ -241,7 +236,7 @@ type emitter struct {
 	typeIndex map[string]int
 }
 
-var declaredName = regexp.MustCompile(`\b(NewRoot|Root|scope)\b`)
+var declaredName = regexp.MustCompile(`\b(NewRoot|Root|RootScope)\b`)
 
 // rename replaces the default names in emitter-owned text with the ones derived
 // from the container's name.
@@ -262,7 +257,7 @@ func (e *emitter) rename(text string) string {
 }
 
 // printf appends formatted source. The format is written with the default names
-// (Root, NewRoot, scope) and renamed; text that comes from the user's code only
+// (Root, NewRoot, RootScope) and renamed; text that comes from the user's code only
 // ever arrives through args and is left alone.
 func (e *emitter) printf(format string, args ...any) {
 	fmt.Fprintf(&e.Buffer, e.rename(format), args...)
@@ -871,7 +866,7 @@ func emitIsKeyedService(buf *emitter, allKeyed []plan.Service) {
 // keyed registry; the scope only adds scoped-instance storage, so the query
 // delegates, mirroring emitScopeIsService).
 func emitScopeIsKeyedService(buf *emitter) {
-	buf.printf("func (s *scope) IsKeyedService(t reflect.Type, key any) bool {\n")
+	buf.printf("func (s *RootScope) IsKeyedService(t reflect.Type, key any) bool {\n")
 	buf.printf("\treturn s.root.IsKeyedService(t, key)\n")
 	buf.printf("}\n\n")
 }
@@ -926,20 +921,31 @@ func emitCollectionReturn(buf *emitter, group []plan.Service, recv string) {
 // on first resolution (see emitLazyAccessor), so creating one only allocates
 // the scope and its disposer.
 func emitCreateScope(buf *emitter, hasLifetimes bool, disposables bool) {
-	buf.printf("func (r *Root) CreateScope() godi.Scope {\n")
-	emitClosedGuard(buf, "r")
-	emitNewScope(buf, "r", hasLifetimes && disposables)
+	emitScopeConstructors(buf, "r", buf.rename("*Root"), "r", hasLifetimes && disposables)
+}
+
+// emitScopeConstructors writes NewScope and CreateScope on recv. NewScope returns
+// the concrete type, whose typed accessors other packages can then use;
+// CreateScope is the godi.Provider method, bound to return the interface.
+func emitScopeConstructors(buf *emitter, recv, recvType, root string, disposables bool) {
+	buf.printf("// NewScope opens a child scope. Unlike CreateScope it returns the concrete type,\n")
+	buf.printf("// which has the typed accessors.\n")
+	buf.printf("func (%s %s) NewScope() *RootScope {\n", recv, recvType)
+	emitClosedGuard(buf, recv)
+	emitNewScope(buf, root, disposables)
 	buf.printf("}\n\n")
+	buf.printf("// CreateScope is NewScope for callers that only know godi.Provider.\n")
+	buf.printf("func (%s %s) CreateScope() godi.Scope { return %s.NewScope() }\n\n", recv, recvType, recv)
 }
 
 // emitNewScope writes the statement that returns a fresh scope over root
 // expression root, with its own disposer when disposables is set.
 func emitNewScope(buf *emitter, root string, disposables bool) {
 	if disposables {
-		buf.printf("\treturn &scope{root: %s, disp: runtime.NewDisposer()}\n", root)
+		buf.printf("\treturn &RootScope{root: %s, disp: runtime.NewDisposer()}\n", root)
 		return
 	}
-	buf.printf("\treturn &scope{root: %s}\n", root)
+	buf.printf("\treturn &RootScope{root: %s}\n", root)
 }
 
 // emitClosedGuard writes the resolve-after-dispose guard at the top of a
@@ -998,8 +1004,8 @@ func emitGuardClose(buf *emitter, recv string, disposables bool, closeCall strin
 func emitScope(buf *emitter, singletons, scoped, transients []plan.Service, reg *plan.Registry, hasLifetimes bool, disposables, hasAsync bool, keyedScoped, keyedTransients []plan.Service) {
 	if !hasLifetimes {
 		emitScopeLegacy(buf)
-		emitTypedAccessors(buf, singletons, nil, "s", buf.rename("*scope"))
-		emitGenericGetMethods(buf, "s", buf.rename("*scope"))
+		emitTypedAccessors(buf, singletons, nil, "s", buf.rename("*RootScope"))
+		emitGenericGetMethods(buf, "s", buf.rename("*RootScope"))
 		return
 	}
 	emitScopeStruct(buf, scoped, disposables, keyedScoped)
@@ -1012,46 +1018,45 @@ func emitScope(buf *emitter, singletons, scoped, transients []plan.Service, reg 
 	emitScopeCreateScope(buf, disposables)
 	emitScopeClose(buf, disposables, hasAsync)
 	for _, svc := range concatServices(scoped, keyedScoped) {
-		emitLazyAccessor(buf, "s", buf.rename("*scope"), svc, "s", reg)
+		emitLazyAccessor(buf, "s", buf.rename("*RootScope"), svc, "s", reg)
 	}
-	emitTransientMethods(buf, concatServices(transients, keyedTransients), "s", buf.rename("*scope"), reg)
-	emitTypedAccessors(buf, singletons, scoped, "s", buf.rename("*scope"))
-	emitGenericGetMethods(buf, "s", buf.rename("*scope"))
+	emitTransientMethods(buf, concatServices(transients, keyedTransients), "s", buf.rename("*RootScope"), reg)
+	emitTypedAccessors(buf, singletons, scoped, "s", buf.rename("*RootScope"))
+	emitGenericGetMethods(buf, "s", buf.rename("*RootScope"))
 }
 
 func emitScopeLegacy(buf *emitter) {
-	buf.printf("type scope struct {\n")
+	buf.printf("// RootScope is a child scope of Root: scoped services have one instance in each.\n")
+	buf.printf("type RootScope struct {\n")
 	buf.printf("\troot  *Root\n")
 	buf.printf("\tguard godi.CloseGuard\n")
 	buf.printf("}\n\n")
-	buf.printf("var _ godi.Scope = (*scope)(nil)\n\n")
-	buf.printf("func (s *scope) GetService(t reflect.Type) any {\n")
+	buf.printf("var _ godi.Scope = (*RootScope)(nil)\n\n")
+	buf.printf("func (s *RootScope) GetService(t reflect.Type) any {\n")
 	emitClosedGuard(buf, "s")
 	buf.printf("\treturn s.root.GetService(t)\n")
 	buf.printf("}\n\n")
-	buf.printf("func (s *scope) IsService(t reflect.Type) bool { return s.root.IsService(t) }\n\n")
-	buf.printf("func (s *scope) IsKeyedService(t reflect.Type, key any) bool {\n")
+	buf.printf("func (s *RootScope) IsService(t reflect.Type) bool { return s.root.IsService(t) }\n\n")
+	buf.printf("func (s *RootScope) IsKeyedService(t reflect.Type, key any) bool {\n")
 	buf.printf("\treturn s.root.IsKeyedService(t, key)\n")
 	buf.printf("}\n\n")
-	buf.printf("func (s *scope) GetKeyedService(t reflect.Type, key any) any {\n")
+	buf.printf("func (s *RootScope) GetKeyedService(t reflect.Type, key any) any {\n")
 	emitClosedGuard(buf, "s")
 	buf.printf("\treturn s.root.GetKeyedService(t, key)\n")
 	buf.printf("}\n\n")
-	buf.printf("func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {\n")
+	buf.printf("func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {\n")
 	emitClosedGuard(buf, "s")
 	buf.printf("\treturn s.root.GetKeyedServices(t, key)\n")
 	buf.printf("}\n\n")
-	buf.printf("func (s *scope) CreateScope() godi.Scope {\n")
-	emitClosedGuard(buf, "s")
-	buf.printf("\treturn &scope{root: s.root}\n")
-	buf.printf("}\n\n")
-	buf.printf("func (s *scope) Close() error {\n")
+	emitScopeConstructors(buf, "s", buf.rename("*RootScope"), "s.root", false)
+	buf.printf("func (s *RootScope) Close() error {\n")
 	emitGuardClose(buf, "s", false, "")
 	buf.printf("}\n\n")
 }
 
 func emitScopeStruct(buf *emitter, scoped []plan.Service, disposables bool, keyedScoped []plan.Service) {
-	buf.printf("type scope struct {\n")
+	buf.printf("// RootScope is a child scope of Root: scoped services have one instance in each.\n")
+	buf.printf("type RootScope struct {\n")
 	buf.printf("\troot *Root\n")
 	// Each scoped service carries a construction state next to its field (see
 	// emitLazyAccessor).
@@ -1071,12 +1076,12 @@ func emitScopeStruct(buf *emitter, scoped []plan.Service, disposables bool, keye
 }
 
 func emitScopeAssertion(buf *emitter) {
-	buf.printf("var _ godi.Scope = (*scope)(nil)\n\n")
+	buf.printf("var _ godi.Scope = (*RootScope)(nil)\n\n")
 }
 
 // emitScopeGetService is emitGetServiceLifetimes for the scope receiver.
 func emitScopeGetService(buf *emitter, services []plan.Service) {
-	buf.printf("func (s *scope) GetService(t reflect.Type) any {\n")
+	buf.printf("func (s *RootScope) GetService(t reflect.Type) any {\n")
 	emitClosedGuard(buf, "s")
 	emitLastByGoTypeSwitch(buf, services, "s")
 	buf.printf("\treturn nil\n")
@@ -1084,7 +1089,7 @@ func emitScopeGetService(buf *emitter, services []plan.Service) {
 }
 
 func emitScopeIsService(buf *emitter, all []plan.Service) {
-	buf.printf("func (s *scope) IsService(t reflect.Type) bool {\n")
+	buf.printf("func (s *RootScope) IsService(t reflect.Type) bool {\n")
 	if len(all) > 0 {
 		seen := make(map[string]struct{})
 		buf.openTypeSwitch()
@@ -1103,7 +1108,7 @@ func emitScopeIsService(buf *emitter, all []plan.Service) {
 }
 
 func emitScopeGetKeyedServiceFull(buf *emitter, allKeyed []plan.Service) {
-	buf.printf("func (s *scope) GetKeyedService(t reflect.Type, key any) any {\n")
+	buf.printf("func (s *RootScope) GetKeyedService(t reflect.Type, key any) any {\n")
 	emitClosedGuard(buf, "s")
 	buf.printf("\tif key == nil {\n")
 	buf.printf("\t\treturn s.GetService(t)\n")
@@ -1135,7 +1140,7 @@ func emitScopeGetKeyedServiceFull(buf *emitter, allKeyed []plan.Service) {
 
 func emitScopeGetKeyedServicesFull(buf *emitter, reg *plan.Registry, unkeyedAll, allKeyed []plan.Service) {
 
-	buf.printf("func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {\n")
+	buf.printf("func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {\n")
 	emitClosedGuard(buf, "s")
 
 	if len(allKeyed) == 0 {
@@ -1204,10 +1209,7 @@ func emitScopeGetKeyedServicesFull(buf *emitter, reg *plan.Registry, unkeyedAll,
 // emitScopeCreateScope writes scope.CreateScope: a nested scope over the same
 // Root, allocated without building anything (see emitCreateScope).
 func emitScopeCreateScope(buf *emitter, disposables bool) {
-	buf.printf("func (s *scope) CreateScope() godi.Scope {\n")
-	emitClosedGuard(buf, "s")
-	emitNewScope(buf, "s.root", disposables)
-	buf.printf("}\n\n")
+	emitScopeConstructors(buf, "s", buf.rename("*RootScope"), "s.root", disposables)
 }
 
 // emitScopeClose writes scope.Close, idempotent and matching the runtime oracle
@@ -1216,13 +1218,13 @@ func emitScopeCreateScope(buf *emitter, disposables bool) {
 // there is nothing to release Close still closes the guard so
 // resolve-after-dispose trips.
 func emitScopeClose(buf *emitter, disposables, hasAsync bool) {
-	buf.printf("func (s *scope) Close() error {\n")
+	buf.printf("func (s *RootScope) Close() error {\n")
 	emitGuardClose(buf, "s", disposables, "CloseAll()")
 	buf.printf("}\n\n")
 	// scope.CloseAsync mirrors Root.CloseAsync (D-6 shared guard, D-2 structural
 	// opt-in), emitted only when async-disposable or form-B services exist (D-8).
 	if hasAsync {
-		buf.printf("func (s *scope) CloseAsync(ctx context.Context) error {\n")
+		buf.printf("func (s *RootScope) CloseAsync(ctx context.Context) error {\n")
 		emitGuardClose(buf, "s", disposables, "CloseAllAsync(ctx)")
 		buf.printf("}\n\n")
 	}

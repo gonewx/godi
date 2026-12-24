@@ -70,7 +70,8 @@ in a map — so `GetService` dispatches without constructing anything
 reflectively. Inputs (`AddInput`) are parameters of `NewRoot`, stored in their
 fields and not tracked by the disposer. Singletons are built once inside `NewRoot()`; scoped services are
 built on first resolution within their scope. Both go through generated
-accessors that detect construction cycles.
+accessors that detect construction cycles. `NewScope()` returns the concrete
+`*RootScope`; `CreateScope()` returns the same value as a `godi.Scope`.
 
 Both honor the same `Provider` contract, so the conformance suite runs one set of
 cases against both and asserts identical observable results (AD-15).

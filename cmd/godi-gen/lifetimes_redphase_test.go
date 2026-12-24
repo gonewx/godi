@@ -37,7 +37,7 @@ func TestGenerator_LifetimeIdentification_ScopedAndTransient(t *testing.T) {
 	// The container must NOT hardcode all services as singleton Root fields.
 	// Check that IRequest (scoped) appears as a scope field, and IWidget
 	// (transient) appears as a New*() method.
-	testutil.True(t, strings.Contains(code, "type scope struct"),
+	testutil.True(t, strings.Contains(code, "type RootScope struct"),
 		"scope struct must be emitted for scoped services")
 
 	testutil.True(t, strings.Contains(code, "NewWidget"),

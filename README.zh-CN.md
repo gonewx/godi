@@ -88,6 +88,15 @@ defer scope.Close()   // 按 LIFO 释放该作用域内的 Disposable
 repo := godi.GetRequired[Repo](scope)
 ```
 
+持有 `*Root` 的代码可以改用 `NewScope` 创建作用域。它返回具体类型，所以服务没有注册就编译不过：
+
+```go
+scope := root.NewScope() // *di.RootScope
+defer scope.Close()
+
+repo := scope.PgRepo()   // 以实现命名
+```
+
 ### 运行时才知道的值
 
 配置、已经打开的连接，在容器之前就已存在。把它的类型声明为输入，它就成为 `NewRoot` 的参数：
@@ -122,7 +131,7 @@ root, err := di.NewRoot(cfg) // func NewRoot(serverConfig *ServerConfig) (*Root,
 - **注册必须能在被分析的包里读到。** 遇到无法如实处理的写法，生成器会拒绝并给出源码位置：`if`、`for`、`switch`、`select` 里的标记（标记从不执行，外面的条件不起作用）；把 `godi.Registry` 传给其他包声明的函数；通过类型参数注册的泛型方法；当作函数值使用的标记。要在运行时选择实现，就在形态 B 工厂里判断。
 - **同一类型的重复注册没有类型化访问器。** 几条注册的访问器名和类型都相同时，只能靠源码位置区分，所以容器不会为它们导出 `<Name>()` 或 `New<Name>()`。用 `GetRequired`（最后注册的）、`GetServices`（全部，按顺序）解析，或者给每条注册加上 key。
 - **集合参数只在合理时才允许为空。** 构造函数参数 `[]T` 会收到 `T` 的全部注册。一条都没有时，具名接口的切片为空；其他切片（`[]string`、`[]*Plugin`）会作为缺失注册报告。可变参数 `...T` 是可选的：收到 `T` 的全部注册，没有就不传。
-- **容器会声明包级名字。** 它们是 `Root`、`NewRoot`、`scope` 和 `rootTypeIndex`。如果包里已经用了其中一个，就给生成器传 `-root AppContainer`；它会改为生成 `AppContainer`、`NewAppContainer`、`appContainerScope` 和 `appContainerTypeIndex`。
+- **容器会声明包级名字。** 它们是 `Root`、`NewRoot`、`RootScope` 和 `rootTypeIndex`。如果包里已经用了其中一个，就给生成器传 `-root AppContainer`；它会改为生成 `AppContainer`、`NewAppContainer`、`AppContainerScope` 和 `appContainerTypeIndex`。
 - **改动输入会改变 `NewRoot`。** 生成器会对写入的包做类型检查，所以要先更新该包里对 `NewRoot` 的调用（测试文件除外），再重新生成。接口里装着 nil 指针的输入不会被识别为 nil。输入不能带 key，作用域也不能有自己的输入。
 - **生成器与库的版本必须一致。** 重新生成的容器会调用库里的辅助符号，所以生成器比 `go.mod` 里 `github.com/gonewx/godi` 的版本新时，产出的容器通不过类型检查，生成会被拒绝。用 `go tool godi-gen` 运行生成器（见[安装](#安装)）可以让两者保持同一版本；用 `go install` 单独安装的生成器不受 `go.mod` 约束，可能与库不一致。升级库之后，要重新生成所有容器。
 

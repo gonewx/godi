@@ -280,7 +280,8 @@ The generator emits:
 - **`GetKeyedService` / `GetKeyedServices`** — nested type+key switch dispatch
 - **`CreateScope() Scope`** — a fresh scope struct; its scoped services are constructed on first resolution within that scope
 - **`Close() error`** — idempotent LIFO disposal via `runtime.Disposer`
-- **`scope` struct** — holds scope-local fields, delegates singletons to `root`
+- **`NewScope() *RootScope`** — like `CreateScope`, but returns the concrete type with the typed accessors
+- **`RootScope` struct** — holds scope-local fields, delegates singletons to `root`
 
 ## Disposable Services
 
@@ -349,7 +350,7 @@ godi.AddSingletonFactory[IService](&r, func(p godi.Provider) IService {
 ## Gotchas
 
 - Registration functions are **never executed** — they exist only for the generator's static analysis
-- A package that already declares `Root`, `NewRoot`, `scope` or `rootTypeIndex` needs `-root <Name>` on the generator command
+- A package that already declares `Root`, `NewRoot`, `RootScope` or `rootTypeIndex` needs `-root <Name>` on the generator command
 - Form A requires a `New{Impl}` (or same-package `newImpl`) constructor in the **same package** as `Impl`
 - Markers inside `if` / `for` / `switch` / `select` are rejected: they never run, so the condition would have no effect. Choose at run time inside a form-B factory instead
 - Registration functions in other packages (`mods.Register(&r)`), generic methods, and markers used as function values cannot be read and are rejected; write the markers in the analyzed package
