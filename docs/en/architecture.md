@@ -67,7 +67,8 @@ needs releasing.
 `Root` struct with one field per service. Resolution is a switch on
 `reflect.TypeFor[T]()` — from 16 service types on, a switch on the type's number
 in a map — so `GetService` dispatches without constructing anything
-reflectively. Singletons are built once inside `NewRoot()`; scoped services are
+reflectively. Inputs (`AddInput`) are parameters of `NewRoot`, stored in their
+fields and not tracked by the disposer. Singletons are built once inside `NewRoot()`; scoped services are
 built on first resolution within their scope. Both go through generated
 accessors that detect construction cycles.
 

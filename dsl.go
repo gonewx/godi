@@ -44,6 +44,21 @@ func AddSingletonFactory[I any](r *Registry, factory func(Provider) I) *Registry
 	return r
 }
 
+// AddInput declares a value the caller hands to the generated container: it
+// becomes a parameter of NewRoot, in source order among the inputs. It is a PURE
+// static marker like the others. The value resolves like a singleton that is
+// already built, so constructors, factories and scopes can depend on it.
+//
+// The caller keeps ownership: the container never closes an input. A form B
+// factory that returns the input makes it a product of that factory, though, and
+// factory products are closed.
+//
+// NewRoot returns an error matching ErrNilInput, before it builds anything, when
+// a pointer, interface, func or channel input is nil. A nil slice or map is an
+// empty collection. An interface holding a nil pointer is not detected. A type
+// can be declared as an input only once.
+func AddInput[T any](r *Registry) *Registry { return r }
+
 // AddScoped records a scoped mapping from interface I to implementation Impl
 // (form A). It is a PURE static marker (AD-7): the generator reads the [I, Impl]
 // type arguments via go/types at generation time and never executes this

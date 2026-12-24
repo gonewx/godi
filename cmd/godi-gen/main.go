@@ -195,21 +195,24 @@ func checkOutDir(outPath string) error {
 // may refer to its declarations (Root, NewRoot, typed accessors), so it stays
 // visible, but once a constructor signature changes it no longer type-checks
 // (or, after an interrupted write, no longer parses) and must not block the
-// very regeneration that fixes it. Hence two attempts:
+// very regeneration that fixes it. Hence three attempts:
 //
 //  1. Load as is. Errors located in a generated file are ignored; any other
 //     error is real, and so is an import of a hand-written file that could not
 //     be resolved, which go list may report at the generated file. With no real
 //     error, this load is the result.
-//  2. Otherwise retry with every generated file stubbed to its package clause
+//  2. Otherwise retry with NewRoot taking any arguments (relaxedConstructors):
+//     its parameters follow the inputs, and the callers may already have been
+//     updated for a change in them.
+//  3. Otherwise retry with every generated file stubbed to its package clause
 //     (generatedFileOverlay) — a broken previous product nothing refers to.
 //     An error-free retry is the result.
 //
-// Both attempts first read dependencies from export data, which is fast, and
+// All attempts first read dependencies from export data, which is fast, and
 // are repeated from source when that does not work out: the toolchain's export
 // format may be newer than golang.org/x/tools understands, and only a load from
 // source can say what is wrong in a dependency. If everything fails, the real
-// errors of attempt 1 are reported: the retry's errors (undefined: Root …) are
+// errors of attempt 2 are reported: the last retry's errors (undefined: Root …) are
 // artifacts of the stubs.
 //
 // The second result lists the errors in dependencies. They do not fail the load
@@ -224,21 +227,31 @@ func loadPackage(dir string) (*packages.Package, []string, error) {
 		return nil, nil, fmt.Errorf("load %q: %w", dir, err)
 	}
 
+	overlays := []map[string][]byte{nil}
+	if relaxed := relaxedConstructors(stubs); len(relaxed) > 0 {
+		overlays = append(overlays, relaxed)
+	}
+
 	var pkg *packages.Package
 	var real []string
 	for _, mode := range []packages.LoadMode{loadExport, loadSource} {
-		pkg, err = loadOnce(dir, mode, nil)
-		if err != nil {
-			continue
-		}
-		real = nil
-		for _, e := range pkg.Errors {
-			if _, generated := stubs[loadErrorFile(e, absDir)]; !generated {
-				real = append(real, e.Error())
+		for _, overlay := range overlays {
+			pkg, err = loadOnce(dir, mode, overlay)
+			if err != nil {
+				break
+			}
+			real = nil
+			for _, e := range pkg.Errors {
+				if _, generated := stubs[loadErrorFile(e, absDir)]; !generated {
+					real = append(real, e.Error())
+				}
+			}
+			if len(real) == 0 && pkg.Types != nil && pkg.TypesInfo != nil && importsResolved(pkg) {
+				return pkg, dependencyErrors(pkg), nil
 			}
 		}
-		if len(real) == 0 && pkg.Types != nil && pkg.TypesInfo != nil && importsResolved(pkg) {
-			return pkg, dependencyErrors(pkg), nil
+		if err != nil {
+			continue
 		}
 		if len(stubs) > 0 {
 			if retry, err := loadOnce(dir, mode, stubs); err == nil && len(retry.Errors) == 0 {
@@ -359,7 +372,7 @@ func isGeneratedSyntax(fset *token.FileSet, file *ast.File) bool {
 // passes (index service types, then discover constructors), so the raw type
 // facts are captured here first in deterministic source order.
 type registration struct {
-	form     string        // "A" (AddSingleton[I,Impl]) or "B" (AddSingletonFactory[I])
+	form     string        // "A" (AddSingleton[I,Impl]), "B" (AddSingletonFactory[I]) or "input" (AddInput[T])
 	lifetime plan.Lifetime // derived from marker name: AddScoped*→Scoped, etc.
 	pos      token.Pos     // marker position — sorted on for determinism (deferred 1.1)
 	seq      int           // secondary sort key: body order of a multi-marker helper's registrations (0 for direct markers)
@@ -489,6 +502,7 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 		valStr    string
 	}
 	seenKeyed := make(map[keyedSeen]string) // value → first keyText
+	inputs := make(map[string]token.Pos)    // input type → its declaration
 
 	for _, rg := range regs {
 		s := plan.Service{
@@ -540,6 +554,25 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 				continue
 			}
 			seenKeyed[sk] = rg.keyText
+		}
+
+		if rg.form == "input" {
+			key := typeKey(rg.iType)
+			if first, dup := inputs[key]; dup {
+				genErrs = append(genErrs, fmt.Sprintf(
+					"%s: godi.AddInput[%s] repeats the input declared at %s; a type can be an input only once — "+
+						"give one of them a type of its own",
+					pkg.Fset.Position(rg.pos), relativeTypeName(rg.iType, pkg.Types), pkg.Fset.Position(first)))
+				continue
+			}
+			inputs[key] = rg.pos
+			s.Input = true
+			switch rg.iType.Underlying().(type) {
+			case *types.Pointer, *types.Interface, *types.Signature, *types.Chan:
+				s.Nilable = true
+			}
+			reg.Service(s)
+			continue
 		}
 
 		if rg.form == "B" {
@@ -1013,6 +1046,13 @@ func appendMarkerRegistration(out []registration, pkg *packages.Package, markerN
 			markerName, n, ta.Len())
 	}
 	switch markerName {
+	case "AddInput":
+		if ta.Len() != 1 {
+			return out, wantTA(1)
+		}
+		return append(out, registration{
+			form: "input", lifetime: plan.Singleton, pos: pos, iType: ta.At(0),
+		}), nil
 	case "AddSingleton", "AddScoped", "AddTransient":
 		if ta.Len() != 2 {
 			return out, wantTA(2)
@@ -1466,7 +1506,8 @@ func calleeName(call *ast.CallExpr) string {
 // isDSLName reports whether name is one of godi's DSL marker function names.
 func isDSLName(name string) bool {
 	switch name {
-	case "AddSingleton", "AddSingletonFactory",
+	case "AddInput",
+		"AddSingleton", "AddSingletonFactory",
 		"AddScoped", "AddScopedFactory",
 		"AddTransient", "AddTransientFactory",
 		"AddKeyedSingleton", "AddKeyedSingletonFactory",
@@ -2085,7 +2126,7 @@ func checkFactoryScope(pkg *packages.Package, expr ast.Expr, samePkg bool) error
 		if obj.Pos() < expr.Pos() || obj.Pos() >= expr.End() {
 			err = fmt.Errorf("%s: the factory captures %s, which is local to the registration function; the "+
 				"factory is copied into the container as source text, so it can only use package-level "+
-				"identifiers", pos, id.Name)
+				"identifiers; pass a run-time value with godi.AddInput and resolve it in the factory", pos, id.Name)
 		}
 		return true
 	})

@@ -113,6 +113,12 @@ func AddScopedFactory[I any](r *Registry, factory func(Provider) I) *Registry
 func AddTransientFactory[I any](r *Registry, factory func(Provider) I) *Registry
 ```
 
+### Input (parameter of NewRoot)
+
+```go
+func AddInput[T any](r *Registry) *Registry
+```
+
 ### Keyed — Form A
 
 ```go
@@ -161,6 +167,7 @@ func GetRequiredPanic[T any]()                        // used by generated code
 var ErrCircularDependency = errors.New("godi: circular dependency")
 func CircularDependencyError(service string) error    // wraps ErrCircularDependency; used by generated code
 func ServiceBuildError(service string, recovered any) error // NewRoot's error, naming the singleton that failed; used by generated code
+func NilInputError(typeName string) error              // NewRoot's error for a nil input, matches ErrNilInput; used by generated code
 func BuildError(recovered any) error                  // NewRoot's error for a value recovered during construction; used by generated code
 ```
 

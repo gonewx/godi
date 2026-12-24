@@ -72,6 +72,7 @@ godi/                              # 模块根 = 根包 godi（import 路径无 
 │   ├── fakes/                     # 移植的 52 个 fakes
 │   └── codegen/
 │       ├── container_gen.go       # 预生成容器（Path γ 敏感场景）
+│       ├── inputs/                # 带输入的容器及其测试
 │       └── doc.go
 │
 ├── Makefile                       # 全部构建/测试/ci/发布命令（没有独立脚本）

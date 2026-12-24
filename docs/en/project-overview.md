@@ -98,6 +98,10 @@ analysis and never executed. Two forms exist per lifetime:
 | Scoped | `AddScoped[I,Impl]` | `AddScopedFactory[I]` | `AddKeyedScoped` / `AddKeyedScopedFactory` |
 | Transient | `AddTransient[I,Impl]` | `AddTransientFactory[I]` | `AddKeyedTransient` / `AddKeyedTransientFactory` |
 
+A value known only at run time is declared with `AddInput[T]`: it becomes a
+parameter of `NewRoot`, resolves like a singleton, and is never closed by the
+container.
+
 ## Provider Interface & Free Generic Functions
 
 `Provider` is deliberately **non-generic** — an interface method may not declare

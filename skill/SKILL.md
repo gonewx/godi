@@ -92,6 +92,18 @@ Use form B when:
 - You need custom wiring logic beyond simple constructor injection
 - The factory argument expression is inlined verbatim into generated code
 
+### Inputs — values known only at run time
+
+```go
+godi.AddInput[*Config](&r)       // NewRoot(config *Config) (*Root, error)
+godi.AddSingleton[IStore, Store](&r) // NewStore(cfg *Config)
+```
+
+- Resolves like a singleton; the container never closes it (a form-B factory that returns it hands it over, though)
+- Several inputs become parameters in source order; one input per type; not keyed
+- A nil pointer, interface, func or channel makes `NewRoot` return `godi.ErrNilInput`
+- When inputs change, update the `NewRoot` calls in the container's package before regenerating
+
 ### Keyed services (AD-17)
 
 Register multiple implementations of the same interface, distinguished by a compile-time constant key:

@@ -47,7 +47,7 @@ godi/                          # Module root (github.com/gonewx/godi)
 └── conformance/               # Dual-provider parameterized test suite
     ├── harness.go             # ProviderFactory, SpecCase, RunSuite, AssertEquivalent
     ├── fakes/                 # 52 ported .NET fakes
-    ├── codegen/               # Pre-generated container (Path γ) + its tests
+    ├── codegen/               # Pre-generated container (Path γ) + its tests; inputs/ is one with inputs
     └── *_DIVERGENCE.md        # Semantic-divergence docs (5 files)
 ```
 

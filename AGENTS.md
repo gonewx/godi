@@ -58,7 +58,8 @@ commit.
 
 Checked against source on 2026-08-22 — re-verify if the generator changes:
 
-1. Generated containers always emit `func NewRoot() (*Root, error)` — every
+1. Generated containers always emit `func NewRoot(…) (*Root, error)`, with one
+   parameter per `godi.AddInput` marker and none without — every
    usage example must handle the error
    (see `internal/genlib/generate.go`).
 2. `//go:generate` directives have NO space after `//`; a space silently
