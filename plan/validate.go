@@ -18,6 +18,19 @@ var reservedMethodNames = map[string]struct{}{
 	"Close":            {},
 }
 
+// MissingDependencyError reports that Chain[0], a registered service, cannot be
+// constructed because the last element of Chain is not registered. The elements
+// between them are the services that lead from one to the other.
+type MissingDependencyError struct {
+	Lifetime Lifetime // of Chain[0]
+	Chain    []string
+}
+
+func (e *MissingDependencyError) Error() string {
+	return fmt.Sprintf("missing dependency: %s %q cannot be constructed: %s (%s is not registered)",
+		e.Lifetime, e.Chain[0], strings.Join(e.Chain, " → "), e.Chain[len(e.Chain)-1])
+}
+
 // Validate checks the registry for structural errors: duplicate/reserved names,
 // missing dependencies (AD-3, Story 5-1), captive dependencies (AD-3,
 // Story 5-2), and circular dependencies (AD-3, Story 5-3).
@@ -78,6 +91,9 @@ func (r *Registry) Validate() []error {
 
 func (r *Registry) walkMissing(rootName string, rootLifetime Lifetime, current Service, chain []string, visited map[string]struct{}, errs *[]error) {
 	for _, dep := range current.Deps {
+		if dep == EmptyList {
+			continue
+		}
 		if strings.HasPrefix(dep, "[]") {
 			goType := dep[2:]
 			if len(r.byGoType[goType]) == 0 {
@@ -86,10 +102,7 @@ func (r *Registry) walkMissing(rootName string, rootLifetime Lifetime, current S
 				}
 				visited[dep] = struct{}{}
 				fullChain := append(chain[:len(chain):len(chain)], dep)
-				*errs = append(*errs, fmt.Errorf(
-					"missing dependency: %s %q cannot be constructed: %s (%s is not registered)",
-					rootLifetime, rootName, strings.Join(fullChain, " → "), dep,
-				))
+				*errs = append(*errs, &MissingDependencyError{Lifetime: rootLifetime, Chain: fullChain})
 				continue
 			}
 			for _, implName := range r.byGoType[goType] {
@@ -110,10 +123,7 @@ func (r *Registry) walkMissing(rootName string, rootLifetime Lifetime, current S
 			depSvc, ok := r.byName[dep]
 			if !ok {
 				fullChain := append(chain[:len(chain):len(chain)], dep)
-				*errs = append(*errs, fmt.Errorf(
-					"missing dependency: %s %q cannot be constructed: %s (%s is not registered)",
-					rootLifetime, rootName, strings.Join(fullChain, " → "), dep,
-				))
+				*errs = append(*errs, &MissingDependencyError{Lifetime: rootLifetime, Chain: fullChain})
 				continue
 			}
 			nextChain := append(chain[:len(chain):len(chain)], dep)

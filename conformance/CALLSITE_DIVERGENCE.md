@@ -75,12 +75,12 @@ dotnet `CreateCallSite_ReturnsMatchingTypesThatMatchCorrectConstraints` 注册�
 
 ## 引用
 
-- ARCHITECTURE-SPINE.md AD-1：B2 codegen 直接装配，生命周期由字段位置编码（无 CallSite IR 根据）
-- ARCHITECTURE-SPINE.md AD-6：只取 Runtime 引擎对应项（表达式编译引擎 N/A）
-- ARCHITECTURE-SPINE.md AD-9：best-match 多构造选择只存在于 activator，容器路径单 `New{Impl}`
-- ARCHITECTURE-SPINE.md AD-10：编译期约束满足（约束矩阵差异根据）
-- ARCHITECTURE-SPINE.md AD-11/AD-13：`types.Implements(io.Closer)` 门 + 主路径零反射式构造（trim-safe）
-- ARCHITECTURE-SPINE.md AD-15：开放泛型封闭物化覆盖义务（codegen 场景 + 差分等价）
+- [架构决策](../docs/zh/architecture.md) AD-1：B2 codegen 直接装配，生命周期由字段位置编码（无 CallSite IR 根据）
+- [架构决策](../docs/zh/architecture.md) AD-6：只取 Runtime 引擎对应项（表达式编译引擎 N/A）
+- [架构决策](../docs/zh/architecture.md) AD-9：best-match 多构造选择只存在于 activator，容器路径单 `New{Impl}`
+- [架构决策](../docs/zh/architecture.md) AD-10：编译期约束满足（约束矩阵差异根据）
+- [架构决策](../docs/zh/architecture.md) AD-11/AD-13：`types.Implements(io.Closer)` 门 + 主路径零反射式构造（trim-safe）
+- [架构决策](../docs/zh/architecture.md) AD-15：开放泛型封闭物化覆盖义务（codegen 场景 + 差分等价）
 - `conformance/threshold_csf_test.go`：47 方法覆盖率 gate + 7 类 N/A 分类
 - `conformance/spec_callsite_redphase_test.go`：结构性约束消费 + CallSiteTests 可观测 SpecCase
 - `conformance/OPEN_GENERIC_DIVERGENCE.md`：9 接触点约束语义差异（本文档追加 CallSite-specific 段落）

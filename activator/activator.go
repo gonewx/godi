@@ -118,6 +118,9 @@ func selectBestMatch(provider godi.Provider, candidates []ctor, args []any, targ
 
 	for _, c := range candidates {
 		explicitCount, missingType, ok := canMatch(provider, c.ft, argTypes)
+		if ok && explicitCount < len(args) {
+			continue // it would silently drop an explicit argument
+		}
 		if ok {
 			matches = append(matches, matchResult{
 				c:               c,
@@ -145,10 +148,6 @@ func selectBestMatch(provider godi.Provider, candidates []ctor, args []any, targ
 			targetType, bestMatchLength(matches))
 	}
 
-	if best.explicitMatched < len(args) {
-		return nil, nil, fmt.Errorf("activator: no constructor accepts all provided arguments")
-	}
-
 	paramValues, missingType, rErr := resolveMatch(provider, best.c.ft, args, argTypes)
 	if rErr != nil {
 		return nil, nil, fmt.Errorf("activator: unable to resolve service for type %s while activating %s", missingType, targetType)
@@ -157,8 +156,36 @@ func selectBestMatch(provider godi.Provider, candidates []ctor, args []any, targ
 	return &best.c, paramValues, nil
 }
 
+// fixedParams returns how many parameters of ft take exactly one value: all but
+// a variadic one.
+func fixedParams(ft reflect.Type) int {
+	if ft.IsVariadic() {
+		return ft.NumIn() - 1
+	}
+	return ft.NumIn()
+}
+
+// variadicArgs returns, in order, the indexes of the explicit arguments left
+// over by the fixed parameters that a variadic parameter of ft accepts as
+// elements, marking them used. A variadic parameter is optional: it is never
+// resolved from the provider.
+func variadicArgs(ft reflect.Type, argTypes []reflect.Type, used []bool) []int {
+	if !ft.IsVariadic() {
+		return nil
+	}
+	elem := ft.In(ft.NumIn() - 1).Elem()
+	var out []int
+	for j, at := range argTypes {
+		if !used[j] && at != nil && at.AssignableTo(elem) {
+			used[j] = true
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
 func canMatch(provider godi.Provider, ft reflect.Type, argTypes []reflect.Type) (explicitCount int, missingType reflect.Type, ok bool) {
-	numIn := ft.NumIn()
+	numIn := fixedParams(ft)
 	usedArgs := make([]bool, len(argTypes))
 
 	for i := 0; i < numIn; i++ {
@@ -184,11 +211,12 @@ func canMatch(provider godi.Provider, ft reflect.Type, argTypes []reflect.Type) 
 		}
 	}
 
+	explicitCount += len(variadicArgs(ft, argTypes, usedArgs))
 	return explicitCount, nil, true
 }
 
 func resolveMatch(provider godi.Provider, ft reflect.Type, args []any, argTypes []reflect.Type) ([]reflect.Value, reflect.Type, error) {
-	numIn := ft.NumIn()
+	numIn := fixedParams(ft)
 	paramValues := make([]reflect.Value, numIn)
 	usedArgs := make([]bool, len(args))
 
@@ -218,6 +246,9 @@ func resolveMatch(provider godi.Provider, ft reflect.Type, args []any, argTypes 
 		}
 	}
 
+	for _, j := range variadicArgs(ft, argTypes, usedArgs) {
+		paramValues = append(paramValues, reflect.ValueOf(args[j]))
+	}
 	return paramValues, nil, nil
 }
 
@@ -268,12 +299,8 @@ func invoke[T any](fn reflect.Value, paramValues []reflect.Value) (T, error) {
 		return zero, fmt.Errorf("activator: constructor returned no values")
 	}
 
-	result, ok := out[0].Interface().(T)
-	if !ok {
-		return zero, fmt.Errorf("activator: constructor return type %s is not assignable to %s",
-			out[0].Type(), reflect.TypeFor[T]())
-	}
-
+	// The error comes first: a failing constructor usually returns a nil
+	// interface next to it, which no type assertion accepts.
 	if len(out) >= 2 {
 		if errVal := out[1].Interface(); errVal != nil {
 			if e, eok := errVal.(error); eok {
@@ -282,5 +309,10 @@ func invoke[T any](fn reflect.Value, paramValues []reflect.Value) (T, error) {
 		}
 	}
 
+	result, ok := out[0].Interface().(T)
+	if !ok {
+		return zero, fmt.Errorf("activator: constructor return type %s is not assignable to %s",
+			out[0].Type(), reflect.TypeFor[T]())
+	}
 	return result, nil
 }

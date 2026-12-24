@@ -65,9 +65,9 @@ func register() {
 
 Requirements for form A:
 - `Impl` must be a named type
-- A constructor `New{Impl}()` must exist in the same package as `Impl`
+- A constructor `New{Impl}()` must exist in the same package as `Impl`; the unexported `newImpl()` also works when the container is generated into that package
 - Constructor may return `(*Impl)` or `(*Impl, error)`
-- Constructor parameters are resolved as dependencies automatically
+- Constructor parameters are resolved as dependencies automatically. `[]T` receives every registration of `T` (with none: empty when `T` is a named interface, otherwise an error); a variadic `...T` receives every registration of `T`, or nothing
 
 ### Form B — factory-based
 
@@ -337,7 +337,8 @@ godi.AddSingletonFactory[IService](&r, func(p godi.Provider) IService {
 ## Gotchas
 
 - Registration functions are **never executed** — they exist only for the generator's static analysis
-- Form A requires a `New{Impl}` constructor in the **same package** as `Impl`
+- A package that already declares `Root`, `NewRoot`, `scope` or `rootTypeIndex` needs `-root <Name>` on the generator command
+- Form A requires a `New{Impl}` (or same-package `newImpl`) constructor in the **same package** as `Impl`
 - Markers inside `if` / `for` / `switch` / `select` are rejected: they never run, so the condition would have no effect. Choose at run time inside a form-B factory instead
 - Registration functions in other packages (`mods.Register(&r)`), generic methods, and markers used as function values cannot be read and are rejected; write the markers in the analyzed package
 - Form B's factory expression is inlined **verbatim** as source text into the generated container; capturing a local variable is rejected

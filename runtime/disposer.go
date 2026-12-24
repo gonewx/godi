@@ -78,8 +78,8 @@ func (d *Disposer) TrackAny(v any) {
 // remedy (AC3, mapping dotnet's InvalidOperationException "'{0}' type only
 // implements IAsyncDisposable. Use DisposeAsync to dispose the container."),
 // while every releasable item on either side of it still releases. The first
-// error is retained (first-error-continue, unchanged from Story 2.3). Items are
-// cleared so a second call is a no-op. They are taken out under the lock and
+// error is retained (first-error-continue, unchanged from Story 2.3); a panic
+// in a Close counts as its error. Items are cleared so a second call is a no-op. They are taken out under the lock and
 // released after it is dropped; an item tracked during release is kept for a
 // later call.
 func (d *Disposer) CloseAll() error {
@@ -88,13 +88,13 @@ func (d *Disposer) CloseAll() error {
 	for i := len(items) - 1; i >= 0; i-- {
 		v := items[i]
 		if c, ok := v.(io.Closer); ok {
-			if err := c.Close(); err != nil && first == nil {
+			if err := release(v, c.Close); err != nil && first == nil {
 				first = err
 			}
 			continue
 		}
 		if first == nil {
-			first = fmt.Errorf("godi: %T only implements AsyncDisposable; use CloseAsync to dispose it (AD-16/AR12)", v)
+			first = fmt.Errorf("godi: %T only implements AsyncDisposable; use CloseAsync to dispose it", v)
 		}
 	}
 	return first
@@ -115,18 +115,58 @@ func (d *Disposer) CloseAllAsync(ctx context.Context) error {
 	for i := len(items) - 1; i >= 0; i-- {
 		v := items[i]
 		if ad, ok := v.(godi.AsyncDisposable); ok {
-			if err := ad.CloseAsync(ctx); err != nil && first == nil {
+			if err := release(v, func() error { return ad.CloseAsync(ctx) }); err != nil && first == nil {
 				first = err
 			}
 			continue
 		}
 		if c, ok := v.(io.Closer); ok {
-			if err := c.Close(); err != nil && first == nil {
+			if err := release(v, c.Close); err != nil && first == nil {
 				first = err
 			}
 		}
 	}
 	return first
+}
+
+// Discard releases every tracked item of a container that failed to build. No
+// caller will ever hold that container, so an item that only implements
+// godi.AsyncDisposable is released through CloseAsync with a background context
+// here, instead of being reported as CloseAll does; every other item is
+// released through Close. Order and error handling are those of CloseAll.
+func (d *Disposer) Discard() error {
+	items := d.take()
+	var first error
+	for i := len(items) - 1; i >= 0; i-- {
+		v := items[i]
+		var closeItem func() error
+		if c, ok := v.(io.Closer); ok {
+			closeItem = c.Close
+		} else if ad, ok := v.(godi.AsyncDisposable); ok {
+			closeItem = func() error { return ad.CloseAsync(context.Background()) }
+		} else {
+			continue
+		}
+		if err := release(v, closeItem); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// release runs closeItem for v and turns a panic into an error, so that one
+// broken Close cannot keep the remaining items from being released.
+func release(v any, closeItem func() error) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			if cause, ok := rec.(error); ok {
+				err = fmt.Errorf("godi: closing %T panicked: %w", v, cause)
+			} else {
+				err = fmt.Errorf("godi: closing %T panicked: %v", v, rec)
+			}
+		}
+	}()
+	return closeItem()
 }
 
 // take removes and returns every tracked item under the lock.

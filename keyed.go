@@ -20,7 +20,7 @@ var AnyKey = keyedAnyKey{}
 // generated code calls godi.AnyKeySingleResolveError instead of building its own
 // fmt.Errorf, avoiding a new import in the generated file.
 func AnyKeySingleResolveError(t reflect.Type) error {
-	return fmt.Errorf("godi: AnyKey is a query-only sentinel for GetKeyedServices and cannot be used with GetKeyedService for type %s (AD-17)", t)
+	return fmt.Errorf("godi: AnyKey is a query-only sentinel for GetKeyedServices and cannot be used with GetKeyedService for type %s", t)
 }
 
 // AnyKeyRegistrationError builds the error used when AnyKey is used as a
@@ -31,7 +31,7 @@ func AnyKeySingleResolveError(t reflect.Type) error {
 // runtime panics with this at AddKeyed*, symmetric to the generator's
 // generate-time rejection (AC4).
 func AnyKeyRegistrationError(t reflect.Type) error {
-	return fmt.Errorf("godi: AnyKey is a query-only sentinel and cannot be used as a registration key for type %s (catch-all registration has no Go mechanism, AD-17)", t)
+	return fmt.Errorf("godi: AnyKey is a query-only sentinel and cannot be used as a registration key for type %s (a service for every key cannot be registered)", t)
 }
 
 // GetRequiredKeyed resolves the keyed service of type T from p, returning the

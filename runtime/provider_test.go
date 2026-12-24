@@ -192,7 +192,7 @@ func TestProvider_SatisfiesGodiProviderContract(t *testing.T) {
 	_ = p.GetKeyedService(lt, nil)
 	_ = p.GetKeyedServices(lt, nil)
 
-	var s godi.Scope = p.CreateScope()
+	s := p.CreateScope()
 	t.Cleanup(func() { _ = s.Close() })
 	testutil.NotNil(t, s)
 }

@@ -82,7 +82,7 @@ func TestGenerate_NewRootReleasesTrackedDisposablesOnFailure(t *testing.T) {
 	src, err := genlib.Generate(reg, "codegen")
 	testutil.NoError(t, err)
 	branch := recoverBranch(t, string(src))
-	testutil.True(t, strings.Contains(branch, "_ = r.disp.CloseAll()"),
+	testutil.True(t, strings.Contains(branch, "_ = r.disp.Discard()"),
 		"NewRoot's recover branch must release tracked disposables:\n"+branch)
 	testutil.True(t, strings.Contains(branch, "root, err = nil, godi.ServiceBuildError(r.failed, rec)"),
 		"NewRoot's recover branch must return nil root and the build error:\n"+branch)

@@ -12,9 +12,6 @@
 package main
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,6 +22,7 @@ import (
 // FOUR marker statements (ExprStmts + final return marker) reduces to four
 // closed registrations per call — none silently dropped (NFR2).
 func TestGenerator_MultiStatementHelper_ExpandsAllMarkers(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/optionshelper", "codegen", "", develVersion)
 	testutil.NoError(t, err)
 
@@ -51,6 +49,7 @@ func TestGenerator_MultiStatementHelper_ExpandsAllMarkers(t *testing.T) {
 // expression is inlined with the helper type parameter CLOSED and — emitting
 // into a different package — registration-package identifiers QUALIFIED.
 func TestGenerator_HelperFormB_RewritesFactoryText(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/optionshelper", "codegen", "", develVersion)
 	testutil.NoError(t, err)
 
@@ -71,6 +70,7 @@ func TestGenerator_HelperFormB_RewritesFactoryText(t *testing.T) {
 // package, the gois di/ case): bare registration-package identifiers must stay
 // bare — qualifying them would not compile.
 func TestGenerator_HelperFormB_SamePackageKeepsBareIdents(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/optionshelper", "optionsfix", "", develVersion)
 	testutil.NoError(t, err)
 
@@ -88,6 +88,7 @@ func TestGenerator_HelperFormB_SamePackageKeepsBareIdents(t *testing.T) {
 // accessor and builds it on demand, whatever order NewRoot triggers them in.
 // This is the ordering half of deferred-work.md "form-B codegen 完整支持依赖型/跨包工厂".
 func TestGenerator_FormBFactoryDeps_BuildSingletonOnDemand(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/optionshelper", "codegen", "", develVersion)
 	testutil.NoError(t, err)
 
@@ -109,6 +110,7 @@ func TestGenerator_FormBFactoryDeps_BuildSingletonOnDemand(t *testing.T) {
 // cross-type (MyCfg's factory never mentions OtherCfg and vice versa) and no
 // open template leaks ([T] never appears).
 func TestGenerator_HelperExpansions_StayIndependent(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/optionshelper", "codegen", "", develVersion)
 	testutil.NoError(t, err)
 
@@ -130,6 +132,7 @@ func TestGenerator_HelperExpansions_StayIndependent(t *testing.T) {
 }
 
 func TestGenerator_FormBMultiRegistration_GetsDistinctNamesAndCollectionOrder(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/formbmulti", "codegen", "", develVersion)
 	testutil.NoError(t, err)
 
@@ -151,6 +154,7 @@ func TestGenerator_FormBMultiRegistration_GetsDistinctNamesAndCollectionOrder(t 
 // on demand by that collection read rather than captured as a nil field; the
 // fixture's behavior_test.go runs the generated container to prove it.
 func TestGenerator_SingletonBuildsTransientFactoryCollectionDepsOnDemand(t *testing.T) {
+	t.Parallel()
 	// Emitted into the fixture's own package: its factories reference unexported
 	// identifiers (setup, monitor, factory), which only type-check in-package.
 	src, err := generate("testdata/transientcollectiondeps", "transientcollectiondeps", "", develVersion)
@@ -169,28 +173,18 @@ func TestGenerator_SingletonBuildsTransientFactoryCollectionDepsOnDemand(t *test
 // TestGenerator_RewrittenOutput_Compiles is the compile-level guard the
 // string-match tests cannot give: the pre-extension form-B inline was known
 // NON-compilable (unqualified identifiers, missing imports), and only a real
-// type-check proves that gap is closed. Each fixture's cross-package container
-// is written into a throwaway package directory INSIDE the module (import
-// paths under testdata resolve only from within) and `go vet`-ed, which fully
-// type-checks it. Subprocess-based like TestGenerator_NoNewImpl_ExitsNonZero.
+// type-check proves that gap is closed (vetOutput). Subprocess-based like
+// TestGenerator_NoNewImpl_ExitsNonZero.
 func TestGenerator_RewrittenOutput_Compiles(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping subprocess (go vet) compile check in -short mode")
 	}
 	for _, fixture := range []string{"optionshelper", "aliascollide"} {
-		src, err := generate("testdata/"+fixture, "compilecheck", "", develVersion)
+		dir := fixtureCopy(t, fixture)
+		src, err := generate(dir, "compilecheck", "", develVersion)
 		testutil.NoError(t, err)
-
-		dir := filepath.Join("testdata", fixture, "zz_compile_check")
-		testutil.NoError(t, os.MkdirAll(dir, 0o755))
-		t.Cleanup(func() { _ = os.RemoveAll(dir) })
-		testutil.NoError(t, os.WriteFile(filepath.Join(dir, "container_gen.go"), src, 0o644))
-
-		cmd := exec.Command("go", "vet", "./"+dir)
-		cmd.Env = append(os.Environ(), "GOWORK=off")
-		out, vetErr := cmd.CombinedOutput()
-		testutil.True(t, vetErr == nil,
-			fixture+": the rewritten container must type-check; go vet said:\n"+string(out))
+		vetOutput(t, dir, src)
 	}
 }
 
@@ -199,6 +193,7 @@ func TestGenerator_RewrittenOutput_Compiles(t *testing.T) {
 // distinct identifiers, and a factory body's own qualifier is remapped to the
 // emitted alias.
 func TestGenerator_ImportAliasCollision(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/aliascollide", "codegen", "", develVersion)
 	testutil.NoError(t, err)
 

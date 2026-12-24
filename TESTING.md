@@ -7,18 +7,18 @@ lives at the module root rather than in a test directory.
 ## Setup
 
 The Go toolchain is pinned project-wide by [mise](https://mise.jdx.dev) via
-`mise.toml` (`go = "1.27.0"`). With mise activated in your shell, `go` resolves
+`mise.toml` (`go = "1.27"`). With mise activated in your shell, `go` resolves
 to the pinned version automatically:
 
 ```bash
 mise install          # install the pinned Go toolchain
-go version            # → go1.27.0
+go version            # → go1.27.x
 ```
 
 No third-party dependencies are required: the suite uses the standard library
 only (no testify), keeping the library's dependency surface minimal.
 
-> The architecture targets **Go 1.27** (`ARCHITECTURE-SPINE` Stack table). Go 1.27
+> The architecture targets **Go 1.27** (see the [architecture](./docs/en/architecture.md)). Go 1.27
 > GA shipped on 2026-08-19; both `mise.toml` **and** the `go` directive in
 > `go.mod` are at 1.27, which unblocked the `provider.Get[T]()` generic-method
 > API that landed in Story 6.6.
@@ -98,7 +98,7 @@ toolchain and the environment (`GOWORK=off`), so `make ci` locally runs exactly
 what `.github/workflows/test.yml` runs on push/PR:
 
 1. `jdx/mise-action` provisions the toolchain and environment from `mise.toml`.
-2. `make fmt-check`, `make vet`, `make build`
+2. `make fmt-check`, `make vet`, `make lint`, `make build`
 3. `make generate-check` — committed generated code must match what the
    generator emits.
 4. `make changelog-check` — both changelog files list the same versions.
@@ -123,8 +123,8 @@ GitHub Release, cut with `make release VERSION=vX.Y.Z`; see
 
 ## Architecture alignment
 
-The harness encodes the spine's testing invariants — see
-`_bmad-output/planning-artifacts/architecture/architecture-godi-2026-06-26/ARCHITECTURE-SPINE.md`:
+The harness encodes these architecture decisions — see the table in
+[docs/en/architecture.md](./docs/en/architecture.md):
 
 | Invariant | Where it shows up |
 | --- | --- |
@@ -133,7 +133,7 @@ The harness encodes the spine's testing invariants — see
 | **AD-16** pinned Provider method set + unmet-lookup semantics | `Provider` interface in `harness.go` |
 | **AD-17** nil key routes to unkeyed; AnyKey semantics | `GetKeyedService` contract + sample case |
 
-**Acceptance target** (`_bmad-output/specs/spec-godi/`): 116 specification cases +
+**Acceptance target**: 116 specification cases +
 52 fakes. `Provider` / `Scope` in `conformance/harness.go` are aliases of
 `godi.Provider` / `godi.Scope`. `conformance/spec_test.go` defines the two real
 factories — `rtFactory` (runtime oracle) and `cgFactory` (generated container) —

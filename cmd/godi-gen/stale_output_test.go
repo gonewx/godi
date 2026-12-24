@@ -7,7 +7,6 @@ package main
 
 import (
 	"bytes"
-	"path/filepath"
 	"testing"
 )
 
@@ -15,6 +14,7 @@ import (
 // with no arguments, but NewFoo now takes an ILog. Regeneration must succeed
 // and wire the dependency into the new call.
 func TestGenerate_IgnoresStaleGeneratedOutput(t *testing.T) {
+	t.Parallel()
 	out, err := generate("testdata/staleoutput", "staleoutput", "", develVersion)
 	if err != nil {
 		t.Fatalf("stale output must not block regeneration: %v", err)
@@ -35,6 +35,7 @@ func TestGenerate_IgnoresStaleGeneratedOutput(t *testing.T) {
 // per run (runtimeFileName) so concurrent test processes never remove each
 // other's file; the header, not the name, marks it as generated.
 func TestGenerate_IgnoresSyntacticallyBrokenGeneratedOutput(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -42,7 +43,7 @@ func TestGenerate_IgnoresSyntacticallyBrokenGeneratedOutput(t *testing.T) {
 		{"broken body", "package garbageoutput\n\nfunc NewRoot( {{{ this is not Go <<<\n"},
 		{"broken package clause", "pack age garbageoutput {{{ this is not Go <<<\n"},
 	}
-	dir := filepath.Join("testdata", "garbageoutput")
+	dir := fixtureCopy(t, "garbageoutput")
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			writeRuntimeFile(t, runtimeFileName(dir, "container_gen"), generatedHeader+"\n"+tc.body)

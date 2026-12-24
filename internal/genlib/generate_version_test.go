@@ -9,15 +9,16 @@ import (
 
 func headerLines(t *testing.T, src []byte) []string {
 	t.Helper()
-	lines := strings.SplitN(string(src), "\n", 4)
-	if len(lines) < 4 {
+	lines := strings.SplitN(string(src), "\n", 5)
+	if len(lines) < 5 {
 		t.Fatalf("output too short:\n%s", src)
 	}
 	return lines
 }
 
 // TestGenerate_HeaderCarriesGeneratorVersion: line 1 is the unchanged generated
-// marker, line 2 names the generator version, and the package clause follows.
+// marker, line 2 names the generator version, and a blank line
+// keeps both out of the package documentation before the package clause.
 func TestGenerate_HeaderCarriesGeneratorVersion(t *testing.T) {
 	src, err := genlib.Generate(singleServiceRegistry(), "container", genlib.WithGeneratorVersion("v9.8.7"))
 	if err != nil {
@@ -30,8 +31,11 @@ func TestGenerate_HeaderCarriesGeneratorVersion(t *testing.T) {
 	if want := "// godi-gen version: v9.8.7"; lines[1] != want {
 		t.Fatalf("line 2 = %q, want %q", lines[1], want)
 	}
-	if want := "package container"; lines[2] != want {
-		t.Fatalf("line 3 = %q, want %q", lines[2], want)
+	if lines[2] != "" {
+		t.Fatalf("line 3 = %q, want it empty", lines[2])
+	}
+	if want := "package container"; lines[3] != want {
+		t.Fatalf("line 4 = %q, want %q", lines[3], want)
 	}
 }
 

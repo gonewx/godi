@@ -9,12 +9,14 @@ import "testing"
 // TestLazyScoped_SliceDependencyRegisteredAfterConsumer: a scoped []T consumer
 // registered before its elements sees built elements, not nil.
 func TestLazyScoped_SliceDependencyRegisteredAfterConsumer(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazyscopedslice")
 }
 
 // TestLazyScoped_DependencyThroughTransient: a scoped service reaching another
 // scoped service through a transient sees it built.
 func TestLazyScoped_DependencyThroughTransient(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazyscopedviatransient")
 }
 
@@ -23,12 +25,14 @@ func TestLazyScoped_DependencyThroughTransient(t *testing.T) {
 // resolution order; an unrelated failing constructor only fails its own
 // resolution, and a retry is not mistaken for a cycle.
 func TestLazyScoped_ConstructsOnDemandAndDisposesInReverseResolutionOrder(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazyscopedorder")
 }
 
 // TestLazyScoped_KeyedConstructorWithErrorCompiles: a keyed registration with an
 // error-returning constructor compiles and resolves.
 func TestLazyScoped_KeyedConstructorWithErrorCompiles(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazykeyederr")
 }
 
@@ -36,18 +40,21 @@ func TestLazyScoped_KeyedConstructorWithErrorCompiles(t *testing.T) {
 // keyed transient registrations with error-returning constructors compile and
 // panic with the constructor error at the resolution site.
 func TestLazyScoped_KeyedScopedAndTransientConstructorsWithError(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazykeyedscopederr")
 }
 
 // TestLazyScoped_SharedErrorTransientDependencyCompiles: two singletons sharing
 // an error-returning transient dependency compile and build.
 func TestLazyScoped_SharedErrorTransientDependencyCompiles(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazyerrtransient")
 }
 
 // TestLazyCycle_SingletonFactoriesBecomeNewRootError: a cycle between two
 // singleton factories makes NewRoot return godi.ErrCircularDependency.
 func TestLazyCycle_SingletonFactoriesBecomeNewRootError(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazycyclesingleton")
 }
 
@@ -55,5 +62,6 @@ func TestLazyCycle_SingletonFactoriesBecomeNewRootError(t *testing.T) {
 // factories panics with godi.ErrCircularDependency when resolved on a scope,
 // while NewRoot and unrelated scoped resolutions succeed.
 func TestLazyCycle_ScopedFactoriesPanicOnResolution(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazycyclescoped")
 }

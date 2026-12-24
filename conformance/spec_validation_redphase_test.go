@@ -37,10 +37,6 @@ type valFoo struct{ bar valIBar }
 
 func (*valFoo) isValFoo() {}
 
-type valFoo2 struct{ bar valIBar }
-
-func (*valFoo2) isValFoo() {}
-
 type valIBar interface{ isValBar() }
 type valBar struct{}
 
@@ -62,10 +58,6 @@ func (*valBaz) isValBaz() {}
 type valBaz2 struct{}
 
 func (*valBaz2) isValBaz() {}
-
-type valBazRecursive struct{ baz valIBaz }
-
-func (*valBazRecursive) isValBaz() {}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // AC1 — Dual-Provider Validation Consistency (5.4-VAL-01/02/03)

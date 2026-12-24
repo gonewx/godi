@@ -4,8 +4,8 @@
 
 ```text
 godi/                          # Module root (github.com/gonewx/godi)
-├── go.mod                     # Go 1.27, golang.org/x/tools v0.49.0 (sole external dep)
-├── mise.toml                  # Toolchain and environment: go 1.27.0, gh, GOWORK=off
+├── go.mod                     # Go 1.27, golang.org/x/tools v0.52.0 (sole external dep)
+├── mise.toml                  # Toolchain and environment: go 1.27, golangci-lint, gh, GOWORK=off
 ├── Makefile                   # Every build / test / ci / release command (no standalone scripts)
 ├── .github/workflows/         # test.yml (push / PR gate), release.yml (tag → GitHub Release); both only call make
 ├── TESTING.md                 # Test framework documentation

@@ -56,7 +56,7 @@ func (englishGreeter) Greet() string { return "hello" }
 
 // widget is a distinctive named type so the GetRequired panic-message assertion
 // is unambiguous.
-type widget struct{ id int }
+type widget struct{ _ int }
 
 // TestGet_HitAndMiss (1.2-UNIT-003, AC2/AC3, P0): Get[T] returns (value, true)
 // for a registered type and (zero, false) — never a panic — for an unregistered

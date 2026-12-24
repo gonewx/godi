@@ -131,29 +131,27 @@ func typeCheckOutput(srcDir, pkgName, outPath string, samePkg bool, src []byte) 
 	}
 	overlay[target] = src
 
-	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
-			packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports |
-			packages.NeedDeps,
-		Dir:     loadDir,
-		Overlay: overlay,
-	}
-	pkgs, err := packages.Load(cfg, pattern)
-	if err != nil {
-		return fmt.Errorf("generated container does not type-check (no output written):\n%v", err)
-	}
-	if len(pkgs) == 0 {
-		return fmt.Errorf("generated container does not type-check (no output written):\nno package loaded for %s", target)
-	}
+	// As in loadPackage: export data first, source when that yields errors.
 	var msgs []string
-	for _, p := range pkgs {
-		for _, e := range p.Errors {
-			msgs = append(msgs, e.Error())
+	for _, mode := range []packages.LoadMode{loadExport, loadSource} {
+		msgs = nil
+		pkgs, err := packages.Load(&packages.Config{Mode: mode, Dir: loadDir, Overlay: overlay}, pattern)
+		if err != nil {
+			msgs = append(msgs, err.Error())
+			continue
+		}
+		if len(pkgs) == 0 {
+			msgs = append(msgs, "no package loaded for "+target)
+		}
+		for _, p := range pkgs {
+			for _, e := range p.Errors {
+				msgs = append(msgs, e.Error())
+			}
+		}
+		if len(msgs) == 0 {
+			return nil
 		}
 	}
-	if len(msgs) > 0 {
-		return fmt.Errorf("generated container does not type-check (no output written):\n%s",
-			strings.Join(msgs, "\n"))
-	}
-	return nil
+	return fmt.Errorf("generated container does not type-check (no output written):\n%s",
+		strings.Join(msgs, "\n"))
 }

@@ -12,6 +12,7 @@ import (
 // TestVersionFromBuildInfo: the generator reports the module version Go
 // stamped into the binary, and "(devel)" whenever there is none.
 func TestVersionFromBuildInfo(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		info *debug.BuildInfo
@@ -38,6 +39,7 @@ func TestVersionFromBuildInfo(t *testing.T) {
 // given lands on the second line, and the first line stays the exact marker
 // that identifies a previous godi-gen product.
 func TestGenerate_StampsGeneratorVersionOnSecondLine(t *testing.T) {
+	t.Parallel()
 	out, err := generate("testdata/deps", "container", "", "v1.2.3")
 	if err != nil {
 		t.Fatalf("generate: %v", err)
@@ -63,6 +65,7 @@ func TestGenerate_StampsGeneratorVersionOnSecondLine(t *testing.T) {
 // the same value the committed container_gen.go carries, which keeps
 // `go generate` drift-free.
 func TestCLI_VersionFlag(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping subprocess (go run) test in -short mode")
 	}

@@ -146,7 +146,7 @@ func selectFactoryMatch(candidates []ctor, argTypes []reflect.Type) (*ctor, []pa
 }
 
 func tryFactoryMatch(ft reflect.Type, argTypes []reflect.Type) ([]paramPlan, int, bool) {
-	numIn := ft.NumIn()
+	numIn := fixedParams(ft)
 	plan := make([]paramPlan, numIn)
 	usedArgs := make([]bool, len(argTypes))
 	explicitCount := 0
@@ -173,5 +173,9 @@ func tryFactoryMatch(ft reflect.Type, argTypes []reflect.Type) ([]paramPlan, int
 		}
 	}
 
+	for _, j := range variadicArgs(ft, argTypes, usedArgs) {
+		plan = append(plan, paramPlan{source: fromArg, argIndex: j})
+		explicitCount++
+	}
 	return plan, explicitCount, true
 }

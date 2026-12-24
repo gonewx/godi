@@ -18,6 +18,19 @@ version number.
    of other packages into the analyzed package. The generator reports each one with its position.
 3. Where registrations share a name and a type, replace `root.X()`, `root.X__2()` and
    `root.NewX()` with `GetRequired`, `GetServices` or keyed registrations.
+4. If the package has a declaration called `rootTypeIndex`, rename it or pass `-root`.
+
+### Added
+
+- Generator flag `-root <Name>` names the container type, for a package that already declares
+  `Root`, `NewRoot` or `scope`. Such a conflict is reported with its position.
+- Form A accepts the unexported constructor `newFoo` for `Foo` and `foo` when the container is
+  generated into the same package. `New{Impl}` still comes first.
+- Form A constructors and `activator` constructors may be variadic. The container passes every
+  registration of the element type, or nothing; the activator passes the explicit arguments left
+  over by the other parameters.
+- `runtime.Disposer.Discard` releases what a failed build leaves behind, called by generated
+  containers.
 
 ### Changed
 
@@ -32,6 +45,20 @@ version number.
 - **Breaking:** typed accessors of singletons and `New<Name>()` of transients panic with
   `ErrProviderClosed` after `Close`, like every other resolution call. They used to return a
   released instance, or build one that was never released.
+- A `[]T` constructor parameter with no registration of `T` is an empty list when `T` is a named
+  interface. It used to be a missing dependency, and still is for other element types.
+- A panic in a `Close` or `CloseAsync` method no longer escapes from closing the container: it is
+  returned as the error, and the remaining instances are still released.
+- Containers with 16 or more service types find a service through a map. In a container with 159
+  types the slowest lookup takes about 16 ns.
+- The generator reads dependencies from export data and falls back to their sources. On a large
+  project it uses a third of the CPU time and less than half of the memory once the dependencies
+  are compiled. `golang.org/x/tools` is upgraded to v0.52.0.
+- One missing registration is reported once, with the services that depend on it, instead of once
+  per service.
+- An implementation that does not fit its service type is reported at the registration, with the
+  missing method, instead of at a line of the unwritten container.
+- Error messages and generated comments no longer cite internal decision numbers.
 - The error from `NewRoot()` names the singleton whose construction failed (new helper
   `godi.ServiceBuildError`, called by generated containers).
 - Godoc for `Get`, `GetRequired`, `GetServices` and `Provider.GetService` now
@@ -49,6 +76,22 @@ version number.
   even when the package has a namesake. It used to bind to that namesake or to the container.
 - A closed generic implementation with a non-generic constructor (`Repo[User]` with `NewRepo()`)
   no longer crashes the generator; mismatched type parameters are reported as an error.
+- When `Foo` is registered both as `*Foo` and as `IFoo`, a constructor taking `*Foo` gets the
+  `*Foo` registration whatever the order. Generation used to fail.
+- Long string keys that share their first characters, and keys that differ only in non-ASCII
+  letters such as `"主库"` and `"从库"`, no longer collide.
+- A dependency that does not compile is reported as such, instead of
+  `invalid type is not registered`; an unresolvable import is no longer hidden by a previous
+  container in the directory.
+- `go doc` no longer shows the generated-code marker as the package documentation.
+- When `NewRoot()` or `Builder.Build` fails, singletons that only implement `CloseAsync` are
+  released too.
+- Runtime provider: the `Build` error wraps its cause; singletons are built, and so released, in a
+  fixed order; a cycle through scoped services panics with `ErrCircularDependency` instead of
+  overflowing the stack; a key that cannot be compared is a miss when resolving and a clear panic
+  when registering.
+- Activator: an error returned next to a nil interface is no longer replaced by a type error, and a
+  constructor that takes all explicit arguments is chosen over a longer one that ignores some.
 
 ## [0.2.0] - 2026-11-13
 

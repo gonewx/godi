@@ -60,8 +60,8 @@ generator 按包路径（`github.com/gonewx/godi`）+ 函数名双重匹配 DSL 
 - `Builder → Build() → root/scope`：注册被物化为一组以 `reflect.Type` 为键的工厂
   map（按生命周期分单例/作用域/瞬态映射）。
 - 物化与循环检测：单例在 `Build()` 期间物化；作用域服务在首次解析时物化，缓存到
-  对应作用域。循环检测只覆盖 root 上单值解析与 `Build()` 期间的单例 / root 作用域
-  物化；scope 内解析、瞬态与集合解析都不检测。
+  对应作用域。循环检测覆盖 root 和 scope 上单例与作用域服务的物化；只由瞬态构成的
+  循环检测不到。
 - 键控注册用 `keyedEntry{t, key}` 为键，并以 `keyedReg` 记录跨键注册顺序，供
   `AnyKey` 查询按序返回。
 
@@ -69,7 +69,7 @@ generator 按包路径（`github.com/gonewx/godi`）+ 函数名双重匹配 DSL 
 
 - 输入 `plan.Registry`，`Generate()` 产出一个实现 `godi.Provider` 的 `Root` 结构体。
 - 单例/作用域实例存为 `Root`/scope 的类型化字段，瞬态是 `New{T}()` 方法。
-- 解析走 type switch 分发，构造是直接的 `Ctor` 调用；`reflect.Type` 仅作派发键。
+- 解析按 `reflect.Type` 走 switch 分发（服务类型达到 16 个时，先用 map 查出类型编号再 switch），构造是直接的 `Ctor` 调用；`reflect.Type` 仅作派发键。
 - 单例在 `NewRoot()` 内构造一次；作用域服务在所属作用域内首次解析时才构造。两者
   都经由生成的访问器完成，访问器会检出构造循环。
 
@@ -115,7 +115,8 @@ panic**；纯查询（`IsService`/`IsKeyedService`）保持全域、从不 panic
 - `Track(io.Closer)`：同步可释放（含 both-disposable，`TrackAny` 先断言 `io.Closer`）。
 - `TrackAsync(godi.AsyncDisposable)`：仅异步可释放。
 - `CloseAll() error`：同步 LIFO 释放；仅异步项报显式错误（提示改用 `CloseAsync`）；
-  first-error-continue。
+  first-error-continue，某一项 panic 也不影响其余项。
+- `Discard() error`：构建失败后的释放；仅异步项改用 `CloseAsync`。
 - `CloseAllAsync(ctx) error`：异步释放；both-disposable 重断言 `AsyncDisposable`
   以满足 prefer-async。
 

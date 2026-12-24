@@ -26,14 +26,6 @@
 | [Extensions Divergence](../../conformance/EXTENSIONS_DIVERGENCE.md) | conformance/ | Extensions divergence |
 | [Open Generic Divergence](../../conformance/OPEN_GENERIC_DIVERGENCE.md) | conformance/ | Open generic divergence |
 
-## Planning Artifacts
-
-| Document | Location |
-|---|---|
-| SPEC (canonical contract) | `_bmad-output/specs/spec-godi/` |
-| Architecture Spine (17 ADs) | `_bmad-output/planning-artifacts/architecture/` |
-| Epics & Stories | `_bmad-output/planning-artifacts/epics.md` |
-
 ---
 
 [中文版 →](../zh/index.md)

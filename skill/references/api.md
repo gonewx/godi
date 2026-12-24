@@ -28,7 +28,7 @@ type Provider interface {
 
 The single shared runtime contract. Both the runtime oracle and the generated container implement it.
 
-- `GetService` — returns nil on miss (never panics)
+- `GetService` — returns nil on miss; panics with `ErrProviderClosed` after `Close`
 - `IsService` — pure query, never panics
 - `IsKeyedService` — nil key → IsService; AnyKey → false (never panics)
 - `GetKeyedService` — nil key → GetService; AnyKey → panics
@@ -179,12 +179,13 @@ Package `github.com/gonewx/godi/runtime`, consumed by generated containers.
 
 ```go
 func (d *Disposer) TrackAny(v any)   // tracks v by its dynamic type: io.Closer → Track, else godi.AsyncDisposable → TrackAsync; nil or neither → not tracked
+func (d *Disposer) Discard() error   // releases everything after a failed build; async-only items through CloseAsync
 ```
 
 ## Generator CLI
 
 ```
-godi-gen -pkg <name> [-out <file>] <srcDir>
+godi-gen -pkg <name> [-root <Name>] [-out <file>] <srcDir>
 godi-gen -version
 ```
 
@@ -192,6 +193,7 @@ Run it as `go tool godi-gen` after `go get -tool github.com/gonewx/godi/cmd/godi
 
 - `<srcDir>` — directory of the registration package
 - `-pkg` — package name for the emitted container (required)
+- `-root` — name of the container type (default `Root`, built by `NewRoot`)
 - `-out` — output file path (stdout if omitted)
 - `-version` — print the generator version and exit; the same version is written on the second line of every emitted container
 - Exit 0 + output on success; exit 1 + zero bytes on validation failure (NFR2)

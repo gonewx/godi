@@ -555,7 +555,7 @@ func TestCodegen_SingletonSharedNotReconstructed(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = root.Close() })
 
-	var direct any = root.GetService(reflect.TypeFor[fakes.IFakeService]())
+	direct := root.GetService(reflect.TypeFor[fakes.IFakeService]())
 	var injected any = root.GetService(reflect.TypeFor[fakes.IFakeConsumer]()).(fakes.IFakeConsumer).Dependency()
 	testutil.NotNil(t, direct)
 	testutil.Equal(t, direct, injected)

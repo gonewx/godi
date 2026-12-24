@@ -2,10 +2,14 @@ package genlib
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/format"
+	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gonewx/godi/plan"
 )
@@ -21,6 +25,38 @@ type Option func(*options)
 
 type options struct {
 	generatorVersion string
+	rootName         string
+}
+
+// DefaultRootName is the name of the generated container type.
+const DefaultRootName = "Root"
+
+// WithRootName renames the container type, and with it every package-level name
+// the emitted file declares (DeclaredNames). name must be an exported
+// identifier; an empty one means DefaultRootName.
+func WithRootName(name string) Option {
+	return func(o *options) { o.rootName = name }
+}
+
+// DeclaredNames lists the package-level names a container whose type is called
+// root may declare. They must be free in the package it is emitted into.
+func DeclaredNames(root string) []string {
+	return []string{root, "New" + root, scopeName(root), typeIndexName(root)}
+}
+
+// scopeName and typeIndexName derive the unexported names from root's.
+func scopeName(root string) string {
+	if root == DefaultRootName {
+		return "scope"
+	}
+	return lowerFirst(root) + "Scope"
+}
+
+func typeIndexName(root string) string { return lowerFirst(root) + "TypeIndex" }
+
+func lowerFirst(s string) string {
+	c, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToLower(c)) + s[n:]
 }
 
 // WithGeneratorVersion sets the generator version written on the second header
@@ -55,13 +91,12 @@ func Generate(reg *plan.Registry, pkgName string, opts ...Option) ([]byte, error
 	if o.generatorVersion == "" {
 		o.generatorVersion = DevelVersion
 	}
+	if o.rootName == "" {
+		o.rootName = DefaultRootName
+	}
 
 	if errs := reg.Validate(); len(errs) > 0 {
-		msgs := make([]string, len(errs))
-		for i, e := range errs {
-			msgs[i] = e.Error()
-		}
-		return nil, fmt.Errorf("validation failed:\n%s", strings.Join(msgs, "\n"))
+		return nil, fmt.Errorf("validation failed:\n%s", strings.Join(validationMessages(errs), "\n"))
 	}
 
 	// Pre-emit check: detect sanitized field name collisions across all
@@ -85,7 +120,7 @@ func Generate(reg *plan.Registry, pkgName string, opts ...Option) ([]byte, error
 		}
 	}
 
-	var buf bytes.Buffer
+	buf := &emitter{root: o.rootName}
 	services := reg.Services()
 	singletons := filterByLifetime(services, plan.Singleton)
 	scoped := filterByLifetime(services, plan.Scoped)
@@ -110,45 +145,161 @@ func Generate(reg *plan.Registry, pkgName string, opts ...Option) ([]byte, error
 	// be async-disposable).
 	hasAsync := hasAsyncDisposables(services) || hasAsyncDisposables(keyedServices)
 
-	emitHeader(&buf, pkgName, o.generatorVersion)
-	emitImports(&buf, reg.Imports, disposables, hasAsync)
-	emitRootStruct(&buf, singletons, scoped, disposables, keyedSingletons, keyedScoped)
-	emitProviderAssertion(&buf)
-	emitNewRoot(&buf, singletons, keyedSingletons, disposables)
+	emitHeader(buf, pkgName, o.generatorVersion)
+	emitImports(buf, reg.Imports, disposables, hasAsync)
+	emitTypeIndex(buf, distinctGoTypes(concatServices(services, keyedServices)))
+	emitRootStruct(buf, singletons, scoped, disposables, keyedSingletons, keyedScoped)
+	emitProviderAssertion(buf)
+	emitNewRoot(buf, singletons, keyedSingletons, disposables)
 	// Root acts as the root scope, so root-level scoped services get the same
 	// accessor as singletons, tracked into Root's disposer.
 	for _, s := range concatServices(singletons, keyedSingletons, scoped, keyedScoped) {
-		emitLazyAccessor(&buf, "r", "*Root", s, "r", reg)
+		emitLazyAccessor(buf, "r", buf.rename("*Root"), s, "r", reg)
 	}
 
 	if hasLifetimes {
-		emitTransientMethods(&buf, concatServices(transients, keyedTransients), "r", "*Root", reg)
-		emitTypedAccessors(&buf, singletons, scoped, "r", "*Root")
-		emitGenericGetMethods(&buf, "r", "*Root")
-		emitGetServiceLifetimes(&buf, services)
-		emitIsServiceLifetimes(&buf, services)
+		emitTransientMethods(buf, concatServices(transients, keyedTransients), "r", buf.rename("*Root"), reg)
+		emitTypedAccessors(buf, singletons, scoped, "r", buf.rename("*Root"))
+		emitGenericGetMethods(buf, "r", buf.rename("*Root"))
+		emitGetServiceLifetimes(buf, services)
+		emitIsServiceLifetimes(buf, services)
 	} else {
-		emitTypedAccessors(&buf, singletons, nil, "r", "*Root")
-		emitGenericGetMethods(&buf, "r", "*Root")
-		emitGetServiceSingletonsOnly(&buf, singletons, disposables)
-		emitIsServiceSingletonsOnly(&buf, singletons)
+		emitTypedAccessors(buf, singletons, nil, "r", buf.rename("*Root"))
+		emitGenericGetMethods(buf, "r", buf.rename("*Root"))
+		emitGetServiceSingletonsOnly(buf, singletons, disposables)
+		emitIsServiceSingletonsOnly(buf, singletons)
 	}
 
 	// IsKeyedService is an interface method (AD-16 face revised 6→7, Story 3.4), so
 	// EVERY container must implement it — including unkeyed ones, where the switch
 	// body is empty and only the nil/AnyKey/false lines remain. Emit unconditionally.
-	emitIsKeyedService(&buf, keyedServices)
-	emitGetKeyedServiceFull(&buf, keyedServices)
-	emitGetKeyedServicesRootFull(&buf, reg, services, keyedServices)
-	emitCreateScope(&buf, hasLifetimes, disposables)
-	emitClose(&buf, disposables, hasAsync)
-	emitScope(&buf, singletons, scoped, transients, reg, hasLifetimes, disposables, hasAsync, keyedScoped, keyedTransients)
+	emitIsKeyedService(buf, keyedServices)
+	emitGetKeyedServiceFull(buf, keyedServices)
+	emitGetKeyedServicesRootFull(buf, reg, services, keyedServices)
+	emitCreateScope(buf, hasLifetimes, disposables)
+	emitClose(buf, disposables, hasAsync)
+	emitScope(buf, singletons, scoped, transients, reg, hasLifetimes, disposables, hasAsync, keyedScoped, keyedTransients)
 
 	src, fmtErr := format.Source(buf.Bytes())
 	if fmtErr != nil {
 		return nil, fmt.Errorf("format generated code: %w", fmtErr)
 	}
 	return src, nil
+}
+
+// validationMessages renders Validate's errors. Validate attributes a missing
+// dependency to every service that needs it, directly or not; here each
+// (consumer, missing service) pair becomes one line that names the others.
+func validationMessages(errs []error) []string {
+	type gap struct{ consumer, missing string }
+	affected := make(map[gap][]string)
+	gapOf := func(e *plan.MissingDependencyError) gap {
+		return gap{e.Chain[len(e.Chain)-2], e.Chain[len(e.Chain)-1]}
+	}
+	for _, err := range errs {
+		if e, ok := errors.AsType[*plan.MissingDependencyError](err); ok && len(e.Chain) > 2 {
+			affected[gapOf(e)] = append(affected[gapOf(e)], e.Chain[0])
+		}
+	}
+	var msgs []string
+	for _, err := range errs {
+		e, ok := errors.AsType[*plan.MissingDependencyError](err)
+		if !ok {
+			msgs = append(msgs, err.Error())
+			continue
+		}
+		if len(e.Chain) > 2 {
+			continue // counted above; the direct consumer has its own error
+		}
+		msg := e.Error()
+		if others := affected[gapOf(e)]; len(others) > 0 {
+			const show = 20
+			list, noun := others, "services depend"
+			if len(others) == 1 {
+				noun = "service depends"
+			}
+			more := ""
+			if len(list) > show {
+				list, more = list[:show], ", …"
+			}
+			msg += fmt.Sprintf("; %d other %s on %s: %s%s", len(others), noun, e.Chain[0], strings.Join(list, ", "), more)
+		}
+		msgs = append(msgs, msg)
+	}
+	return msgs
+}
+
+// emitter accumulates the emitted source and knows the names it declares.
+type emitter struct {
+	bytes.Buffer
+	root string // name of the container type
+	// typeIndex numbers the service types from 1 when type switches go through
+	// the emitted index map; nil when they compare types directly.
+	typeIndex map[string]int
+}
+
+var declaredName = regexp.MustCompile(`\b(NewRoot|Root|scope)\b`)
+
+// rename replaces the default names in emitter-owned text with the ones derived
+// from the container's name.
+func (e *emitter) rename(text string) string {
+	if e.root == DefaultRootName {
+		return text
+	}
+	return declaredName.ReplaceAllStringFunc(text, func(name string) string {
+		switch name {
+		case "Root":
+			return e.root
+		case "NewRoot":
+			return "New" + e.root
+		default:
+			return scopeName(e.root)
+		}
+	})
+}
+
+// printf appends formatted source. The format is written with the default names
+// (Root, NewRoot, scope) and renamed; text that comes from the user's code only
+// ever arrives through args and is left alone.
+func (e *emitter) printf(format string, args ...any) {
+	fmt.Fprintf(&e.Buffer, e.rename(format), args...)
+}
+
+// indexThreshold is the number of service types from which a map lookup plus a
+// jump table beats comparing reflect.Type values one after another.
+const indexThreshold = 16
+
+// emitTypeIndex writes the map from service type to its number when there are
+// enough types for it to pay off, and makes the type switches use it.
+func emitTypeIndex(buf *emitter, goTypes []string) {
+	if len(goTypes) < indexThreshold {
+		return
+	}
+	buf.typeIndex = make(map[string]int, len(goTypes))
+	buf.printf("// %s numbers the service types for the type switches below.\n", typeIndexName(buf.root))
+	buf.printf("var %s = map[reflect.Type]int{\n", typeIndexName(buf.root))
+	for i, t := range goTypes {
+		buf.typeIndex[t] = i + 1
+		buf.printf("\treflect.TypeFor[%s](): %d,\n", t, i+1)
+	}
+	buf.printf("}\n\n")
+}
+
+// openTypeSwitch and typeCase write a switch over the reflect.Type parameter t.
+func (e *emitter) openTypeSwitch() {
+	if e.typeIndex != nil {
+		e.printf("\tswitch %s[t] {\n", typeIndexName(e.root))
+		return
+	}
+	e.printf("\tswitch t {\n")
+}
+
+func (e *emitter) typeCase(goType string) {
+	if e.typeIndex != nil {
+		e.printf("\tcase %d: // %s\n", e.typeIndex[goType], goType)
+		return
+	}
+	e.printf("\tcase reflect.TypeFor[%s]():\n", goType)
 }
 
 func filterByLifetime(services []plan.Service, lt plan.Lifetime) []plan.Service {
@@ -184,10 +335,11 @@ func servicesByGoType(services []plan.Service, goType string) []plan.Service {
 // emitHeader writes the two header lines and the package clause. The first
 // line is matched byte for byte by the generator to recognize its own previous
 // output, so the version goes on a line of its own.
-func emitHeader(buf *bytes.Buffer, pkgName, generatorVersion string) {
-	fmt.Fprintf(buf, "// Code generated by godi-gen; DO NOT EDIT.\n")
-	fmt.Fprintf(buf, "// godi-gen version: %s\n", generatorVersion)
-	fmt.Fprintf(buf, "package %s\n\n", pkgName)
+func emitHeader(buf *emitter, pkgName, generatorVersion string) {
+	buf.printf("// Code generated by godi-gen; DO NOT EDIT.\n")
+	// The blank line keeps these comments out of the package documentation.
+	buf.printf("// godi-gen version: %s\n\n", generatorVersion)
+	buf.printf("package %s\n\n", pkgName)
 }
 
 // emitImports writes the import block. "reflect" and the host godi package are
@@ -196,7 +348,7 @@ func emitHeader(buf *bytes.Buffer, pkgName, generatorVersion string) {
 // "alias path" (space-separated) when the generator renamed a package whose
 // declared name clashes with another import (two service packages both named
 // options). Paths are deduped and service packages sorted for stable output.
-func emitImports(buf *bytes.Buffer, userImports []string, disposables, hasAsync bool) {
+func emitImports(buf *emitter, userImports []string, disposables, hasAsync bool) {
 	uniq := make(map[string]struct{}, len(userImports)+3)
 	uniq["reflect"] = struct{}{}
 	uniq["github.com/gonewx/godi"] = struct{}{}
@@ -224,38 +376,38 @@ func emitImports(buf *bytes.Buffer, userImports []string, disposables, hasAsync 
 	}
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].path < sorted[j].path })
 
-	fmt.Fprintf(buf, "import (\n")
+	buf.printf("import (\n")
 	if hasAsync {
-		fmt.Fprintf(buf, "\t\"context\"\n")
+		buf.printf("\t\"context\"\n")
 	}
-	fmt.Fprintf(buf, "\t\"reflect\"\n\n")
-	fmt.Fprintf(buf, "\t\"github.com/gonewx/godi\"\n")
+	buf.printf("\t\"reflect\"\n\n")
+	buf.printf("\t\"github.com/gonewx/godi\"\n")
 	if disposables {
-		fmt.Fprintf(buf, "\t\"github.com/gonewx/godi/runtime\"\n")
+		buf.printf("\t\"github.com/gonewx/godi/runtime\"\n")
 	}
 	for _, imp := range sorted {
 		if imp.alias != "" {
-			fmt.Fprintf(buf, "\t%s %q\n", imp.alias, imp.path)
+			buf.printf("\t%s %q\n", imp.alias, imp.path)
 			continue
 		}
-		fmt.Fprintf(buf, "\t%q\n", imp.path)
+		buf.printf("\t%q\n", imp.path)
 	}
-	fmt.Fprintf(buf, ")\n\n")
+	buf.printf(")\n\n")
 }
 
-func emitRootStruct(buf *bytes.Buffer, singletons, scoped []plan.Service, disposables bool, keyedSingletons, keyedScoped []plan.Service) {
-	fmt.Fprintf(buf, "// Root is the generated singleton container (AD-1: singleton = Root field).\n")
-	fmt.Fprintf(buf, "type Root struct {\n")
+func emitRootStruct(buf *emitter, singletons, scoped []plan.Service, disposables bool, keyedSingletons, keyedScoped []plan.Service) {
+	buf.printf("// Root is the generated singleton container: every singleton is one of its fields.\n")
+	buf.printf("type Root struct {\n")
 	// Each singleton and root-level scoped service carries a construction state
 	// next to its field (see emitLazyAccessor): 0 not built, 1 being built,
 	// 2 built.
 	for _, s := range singletons {
-		fmt.Fprintf(buf, "\tf_%s %s\n", sanitizeFieldName(s.Name), s.GoType)
-		fmt.Fprintf(buf, "\tst_%s uint8\n", sanitizeFieldName(s.Name))
+		buf.printf("\tf_%s %s\n", sanitizeFieldName(s.Name), s.GoType)
+		buf.printf("\tst_%s uint8\n", sanitizeFieldName(s.Name))
 	}
 	for _, s := range concatServices(scoped, keyedSingletons, keyedScoped) {
-		fmt.Fprintf(buf, "\tf_%s %s\n", sanitizeFieldName(s.Name), s.GoType)
-		fmt.Fprintf(buf, "\tst_%s uint8\n", sanitizeFieldName(s.Name))
+		buf.printf("\tf_%s %s\n", sanitizeFieldName(s.Name), s.GoType)
+		buf.printf("\tst_%s uint8\n", sanitizeFieldName(s.Name))
 	}
 	// `guard` (the shared godi.CloseGuard) is declared UNCONDITIONALLY so
 	// resolve-after-dispose is identical across both providers (AD-16): even a
@@ -263,19 +415,19 @@ func emitRootStruct(buf *bytes.Buffer, singletons, scoped []plan.Service, dispos
 	// matching the runtime oracle. `disp` exists only when there is something to
 	// release.
 	if disposables {
-		fmt.Fprintf(buf, "\tdisp *runtime.Disposer\n")
+		buf.printf("\tdisp *runtime.Disposer\n")
 	}
-	fmt.Fprintf(buf, "\tguard godi.CloseGuard\n")
+	buf.printf("\tguard godi.CloseGuard\n")
 	// The innermost singleton whose construction failed, for NewRoot's error.
-	fmt.Fprintf(buf, "\tfailed string\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\tfailed string\n")
+	buf.printf("}\n\n")
 }
 
 // emitProviderAssertion writes the compile-time proof that *Root satisfies
 // godi.Provider. Drift in the contract (a renamed or missing method) fails
 // here at build time rather than at first resolve (AD-16).
-func emitProviderAssertion(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "var _ godi.Provider = (*Root)(nil)\n\n")
+func emitProviderAssertion(buf *emitter) {
+	buf.printf("var _ godi.Provider = (*Root)(nil)\n\n")
 }
 
 // emitNewRoot writes NewRoot. It triggers every singleton accessor — unkeyed in
@@ -285,29 +437,29 @@ func emitProviderAssertion(buf *bytes.Buffer) {
 // unregistered service, a cycle through form-B factories, a constructor error)
 // is recovered: tracked disposables are released and the panic is returned as
 // godi.ServiceBuildError, naming the singleton that failed.
-func emitNewRoot(buf *bytes.Buffer, singletons, keyedSingletons []plan.Service, disposables bool) {
-	fmt.Fprintf(buf, "// NewRoot builds every singleton. A panic during construction is returned as\n")
-	fmt.Fprintf(buf, "// an error after tracked disposables are released.\n")
-	fmt.Fprintf(buf, "func NewRoot() (root *Root, err error) {\n")
-	fmt.Fprintf(buf, "\tr := &Root{}\n")
+func emitNewRoot(buf *emitter, singletons, keyedSingletons []plan.Service, disposables bool) {
+	buf.printf("// NewRoot builds every singleton. A panic during construction is returned as\n")
+	buf.printf("// an error after tracked disposables are released.\n")
+	buf.printf("func NewRoot() (root *Root, err error) {\n")
+	buf.printf("\tr := &Root{}\n")
 	if disposables {
-		fmt.Fprintf(buf, "\tr.disp = runtime.NewDisposer()\n")
+		buf.printf("\tr.disp = runtime.NewDisposer()\n")
 	}
-	fmt.Fprintf(buf, "\tdefer func() {\n")
-	fmt.Fprintf(buf, "\t\tif rec := recover(); rec != nil {\n")
+	buf.printf("\tdefer func() {\n")
+	buf.printf("\t\tif rec := recover(); rec != nil {\n")
 	if disposables {
-		fmt.Fprintf(buf, "\t\t\t_ = r.disp.CloseAll()\n")
+		buf.printf("\t\t\t_ = r.disp.Discard()\n")
 	}
-	fmt.Fprintf(buf, "\t\t\troot, err = nil, godi.ServiceBuildError(r.failed, rec)\n")
-	fmt.Fprintf(buf, "\t\t}\n")
-	fmt.Fprintf(buf, "\t}()\n")
+	buf.printf("\t\t\troot, err = nil, godi.ServiceBuildError(r.failed, rec)\n")
+	buf.printf("\t\t}\n")
+	buf.printf("\t}()\n")
 
 	for _, s := range concatServices(singletons, keyedSingletons) {
-		fmt.Fprintf(buf, "\tr.get_%s()\n", sanitizeFieldName(s.Name))
+		buf.printf("\tr.get_%s()\n", sanitizeFieldName(s.Name))
 	}
 
-	fmt.Fprintf(buf, "\treturn r, nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn r, nil\n")
+	buf.printf("}\n\n")
 }
 
 // emitLazyAccessor writes the accessor that builds service s on first access and
@@ -323,48 +475,48 @@ func emitNewRoot(buf *bytes.Buffer, singletons, keyedSingletons []plan.Service, 
 // panics. Deferred calls run innermost first, so the first one to record is the
 // service that failed rather than the one that asked for it; a success clears
 // the record, because the factory recovered from its dependency's failure.
-func emitLazyAccessor(buf *bytes.Buffer, recv, recvType string, s plan.Service, depCtx string, reg *plan.Registry) {
+func emitLazyAccessor(buf *emitter, recv, recvType string, s plan.Service, depCtx string, reg *plan.Registry) {
 	n := sanitizeFieldName(s.Name)
 	recordsFailure := s.Lifetime == plan.Singleton
-	fmt.Fprintf(buf, "func (%s %s) get_%s() %s {\n", recv, recvType, n, s.GoType)
-	fmt.Fprintf(buf, "\tif %s.st_%s == 2 {\n", recv, n)
-	fmt.Fprintf(buf, "\t\treturn %s.f_%s\n", recv, n)
-	fmt.Fprintf(buf, "\t}\n")
-	fmt.Fprintf(buf, "\tif %s.st_%s == 1 {\n", recv, n)
-	fmt.Fprintf(buf, "\t\tpanic(godi.CircularDependencyError(%q))\n", s.Name)
-	fmt.Fprintf(buf, "\t}\n")
-	fmt.Fprintf(buf, "\t%s.st_%s = 1\n", recv, n)
-	fmt.Fprintf(buf, "\tdefer func() {\n")
-	fmt.Fprintf(buf, "\t\tif %s.st_%s != 2 {\n", recv, n)
-	fmt.Fprintf(buf, "\t\t\t%s.st_%s = 0\n", recv, n)
+	buf.printf("func (%s %s) get_%s() %s {\n", recv, recvType, n, s.GoType)
+	buf.printf("\tif %s.st_%s == 2 {\n", recv, n)
+	buf.printf("\t\treturn %s.f_%s\n", recv, n)
+	buf.printf("\t}\n")
+	buf.printf("\tif %s.st_%s == 1 {\n", recv, n)
+	buf.printf("\t\tpanic(godi.CircularDependencyError(%q))\n", s.Name)
+	buf.printf("\t}\n")
+	buf.printf("\t%s.st_%s = 1\n", recv, n)
+	buf.printf("\tdefer func() {\n")
+	buf.printf("\t\tif %s.st_%s != 2 {\n", recv, n)
+	buf.printf("\t\t\t%s.st_%s = 0\n", recv, n)
 	if recordsFailure {
-		fmt.Fprintf(buf, "\t\t\tif %s.failed == \"\" {\n", recv)
-		fmt.Fprintf(buf, "\t\t\t\t%s.failed = %q\n", recv, s.Name)
-		fmt.Fprintf(buf, "\t\t\t}\n")
+		buf.printf("\t\t\tif %s.failed == \"\" {\n", recv)
+		buf.printf("\t\t\t\t%s.failed = %q\n", recv, s.Name)
+		buf.printf("\t\t\t}\n")
 	}
-	fmt.Fprintf(buf, "\t\t}\n")
-	fmt.Fprintf(buf, "\t}()\n")
+	buf.printf("\t\t}\n")
+	buf.printf("\t}()\n")
 	switch {
 	case s.FactoryExpr != "":
-		fmt.Fprintf(buf, "\tv := (%s)(%s)\n", s.FactoryExpr, recv)
+		buf.printf("\tv := (%s)(%s)\n", s.FactoryExpr, recv)
 	case s.CtorErr:
-		args := ctorDepArgs(buf, s.Deps, depCtx, reg, "panic(err)")
-		fmt.Fprintf(buf, "\tv, err := %s(%s)\n", s.Ctor, args)
-		fmt.Fprintf(buf, "\tif err != nil {\n")
-		fmt.Fprintf(buf, "\t\tpanic(err)\n")
-		fmt.Fprintf(buf, "\t}\n")
+		args := ctorDepArgs(buf, s, depCtx, reg, "panic(err)")
+		buf.printf("\tv, err := %s(%s)\n", s.Ctor, args)
+		buf.printf("\tif err != nil {\n")
+		buf.printf("\t\tpanic(err)\n")
+		buf.printf("\t}\n")
 	default:
-		args := ctorDepArgs(buf, s.Deps, depCtx, reg, "panic(err)")
-		fmt.Fprintf(buf, "\tv := %s(%s)\n", s.Ctor, args)
+		args := ctorDepArgs(buf, s, depCtx, reg, "panic(err)")
+		buf.printf("\tv := %s(%s)\n", s.Ctor, args)
 	}
-	fmt.Fprintf(buf, "\t%s.f_%s = v\n", recv, n)
+	buf.printf("\t%s.f_%s = v\n", recv, n)
 	emitTrack(buf, recv, "v", s)
-	fmt.Fprintf(buf, "\t%s.st_%s = 2\n", recv, n)
+	buf.printf("\t%s.st_%s = 2\n", recv, n)
 	if recordsFailure {
-		fmt.Fprintf(buf, "\t%s.failed = \"\"\n", recv)
+		buf.printf("\t%s.failed = \"\"\n", recv)
 	}
-	fmt.Fprintf(buf, "\treturn v\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn v\n")
+	buf.printf("}\n\n")
 }
 
 // ctorDepArgs renders a constructor's arguments in receiver context ctx, for a
@@ -373,16 +525,20 @@ func emitLazyAccessor(buf *bytes.Buffer, recv, recvType string, s plan.Service, 
 // argument position — d<i>, or d<i>_<j> for element j of a slice argument, so
 // the same dependency taken twice gets two temporaries — and its error is
 // handled by errAction ("panic(err)" or "return nil, err").
-func ctorDepArgs(buf *bytes.Buffer, deps []string, ctx string, reg *plan.Registry, errAction string) string {
+func ctorDepArgs(buf *emitter, svc plan.Service, ctx string, reg *plan.Registry, errAction string) string {
 	errTemp := func(name string, s plan.Service) string {
-		fmt.Fprintf(buf, "\t%s, err := %s.%s()\n", name, ctx, transientMethod(s))
-		fmt.Fprintf(buf, "\tif err != nil {\n")
-		fmt.Fprintf(buf, "\t\t%s\n", errAction)
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t%s, err := %s.%s()\n", name, ctx, transientMethod(s))
+		buf.printf("\tif err != nil {\n")
+		buf.printf("\t\t%s\n", errAction)
+		buf.printf("\t}\n")
 		return name
 	}
-	parts := make([]string, len(deps))
-	for i, d := range deps {
+	parts := make([]string, len(svc.Deps))
+	for i, d := range svc.Deps {
+		if d == plan.EmptyList {
+			parts[i] = "nil"
+			continue
+		}
 		if strings.HasPrefix(d, "[]") {
 			services := reg.ServicesByGoType(d[2:])
 			elems := make([]string, len(services))
@@ -401,6 +557,9 @@ func ctorDepArgs(buf *bytes.Buffer, deps []string, ctx string, reg *plan.Registr
 			continue
 		}
 		parts[i] = singleDepExpr(d, ctx, reg)
+	}
+	if svc.Variadic {
+		parts[len(parts)-1] += "..."
 	}
 	return strings.Join(parts, ", ")
 }
@@ -452,9 +611,9 @@ func tracksDisposal(s plan.Service) bool {
 // tracksDisposal); nothing is written otherwise. TrackAny dispatches on the
 // dynamic type (io.Closer → Track, else godi.AsyncDisposable → TrackAsync), so
 // the emitted call needs no type assertion and the container never imports io.
-func emitTrack(buf *bytes.Buffer, recv, expr string, s plan.Service) {
+func emitTrack(buf *emitter, recv, expr string, s plan.Service) {
 	if tracksDisposal(s) {
-		fmt.Fprintf(buf, "\t%s.disp.TrackAny(%s)\n", recv, expr)
+		buf.printf("\t%s.disp.TrackAny(%s)\n", recv, expr)
 	}
 }
 
@@ -471,45 +630,45 @@ func singleDepExpr(dep, recv string, reg *plan.Registry) string {
 // method return (T, error); resolution sites bind and panic on that error. Every
 // method starts with the closed guard: New<N>() is exported, and an instance
 // built after Close would be tracked by a disposer that has already run.
-func emitTransientMethods(buf *bytes.Buffer, transients []plan.Service, recv, typeName string, reg *plan.Registry) {
+func emitTransientMethods(buf *emitter, transients []plan.Service, recv, typeName string, reg *plan.Registry) {
 	for _, s := range transients {
 		method := transientMethod(s)
 		disp := tracksDisposal(s)
 		if s.FactoryExpr != "" {
 			// A form-B product is always tracked (tracksDisposal).
-			fmt.Fprintf(buf, "func (%s %s) %s() %s {\n", recv, typeName, method, s.GoType)
+			buf.printf("func (%s %s) %s() %s {\n", recv, typeName, method, s.GoType)
 			emitClosedGuard(buf, recv)
-			fmt.Fprintf(buf, "\tv := (%s)(%s)\n", s.FactoryExpr, recv)
+			buf.printf("\tv := (%s)(%s)\n", s.FactoryExpr, recv)
 			emitTrack(buf, recv, "v", s)
-			fmt.Fprintf(buf, "\treturn v\n")
-			fmt.Fprintf(buf, "}\n\n")
+			buf.printf("\treturn v\n")
+			buf.printf("}\n\n")
 		} else if s.CtorErr {
-			fmt.Fprintf(buf, "func (%s %s) %s() (%s, error) {\n", recv, typeName, method, s.GoType)
+			buf.printf("func (%s %s) %s() (%s, error) {\n", recv, typeName, method, s.GoType)
 			emitClosedGuard(buf, recv)
-			args := ctorDepArgs(buf, s.Deps, recv, reg, "return nil, err")
+			args := ctorDepArgs(buf, s, recv, reg, "return nil, err")
 			if disp {
-				fmt.Fprintf(buf, "\tv, err := %s(%s)\n", s.Ctor, args)
-				fmt.Fprintf(buf, "\tif err != nil {\n")
-				fmt.Fprintf(buf, "\t\treturn nil, err\n")
-				fmt.Fprintf(buf, "\t}\n")
+				buf.printf("\tv, err := %s(%s)\n", s.Ctor, args)
+				buf.printf("\tif err != nil {\n")
+				buf.printf("\t\treturn nil, err\n")
+				buf.printf("\t}\n")
 				emitTrack(buf, recv, "v", s)
-				fmt.Fprintf(buf, "\treturn v, nil\n")
+				buf.printf("\treturn v, nil\n")
 			} else {
-				fmt.Fprintf(buf, "\treturn %s(%s)\n", s.Ctor, args)
+				buf.printf("\treturn %s(%s)\n", s.Ctor, args)
 			}
-			fmt.Fprintf(buf, "}\n\n")
+			buf.printf("}\n\n")
 		} else {
-			fmt.Fprintf(buf, "func (%s %s) %s() %s {\n", recv, typeName, method, s.GoType)
+			buf.printf("func (%s %s) %s() %s {\n", recv, typeName, method, s.GoType)
 			emitClosedGuard(buf, recv)
-			args := ctorDepArgs(buf, s.Deps, recv, reg, "panic(err)")
+			args := ctorDepArgs(buf, s, recv, reg, "panic(err)")
 			if disp {
-				fmt.Fprintf(buf, "\tv := %s(%s)\n", s.Ctor, args)
+				buf.printf("\tv := %s(%s)\n", s.Ctor, args)
 				emitTrack(buf, recv, "v", s)
-				fmt.Fprintf(buf, "\treturn v\n")
+				buf.printf("\treturn v\n")
 			} else {
-				fmt.Fprintf(buf, "\treturn %s(%s)\n", s.Ctor, args)
+				buf.printf("\treturn %s(%s)\n", s.Ctor, args)
 			}
-			fmt.Fprintf(buf, "}\n\n")
+			buf.printf("}\n\n")
 		}
 	}
 }
@@ -518,89 +677,89 @@ func emitTransientMethods(buf *bytes.Buffer, transients []plan.Service, recv, ty
 // services is in registration order; same-GoType multi-registrations are
 // deduped to one case returning the LAST registration whatever its lifetime
 // (last-wins, D-3; mixed lifetimes resolve as in dotnet, eval fix A4).
-func emitGetServiceLifetimes(buf *bytes.Buffer, services []plan.Service) {
-	fmt.Fprintf(buf, "// GetService dispatches by reflect.Type (Tier B, AD-13) — no reflective construction.\n")
-	fmt.Fprintf(buf, "func (r *Root) GetService(t reflect.Type) any {\n")
+func emitGetServiceLifetimes(buf *emitter, services []plan.Service) {
+	buf.printf("// GetService dispatches by reflect.Type; construction uses no reflection.\n")
+	buf.printf("func (r *Root) GetService(t reflect.Type) any {\n")
 	emitClosedGuard(buf, "r")
 	emitLastByGoTypeSwitch(buf, services, "r")
-	fmt.Fprintf(buf, "\treturn nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn nil\n")
+	buf.printf("}\n\n")
 }
 
 // emitLastByGoTypeSwitch writes the GetService type switch for receiver recv:
 // one case per distinct GoType in first-registration order, returning that
 // type's last registration in services (registration order).
-func emitLastByGoTypeSwitch(buf *bytes.Buffer, services []plan.Service, recv string) {
+func emitLastByGoTypeSwitch(buf *emitter, services []plan.Service, recv string) {
 	if len(services) == 0 {
 		return
 	}
-	fmt.Fprintf(buf, "\tswitch t {\n")
+	buf.openTypeSwitch()
 	for _, goType := range distinctGoTypes(services) {
-		fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", goType)
+		buf.typeCase(goType)
 		emitServiceReturn(buf, lastByGoType(services, goType), recv, "\t")
 	}
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\t}\n")
 }
 
 // emitGetServiceSingletonsOnly preserves the legacy singleton-only emit shape.
-func emitGetServiceSingletonsOnly(buf *bytes.Buffer, singletons []plan.Service, disposables bool) {
-	fmt.Fprintf(buf, "// GetService dispatches by reflect.Type (Tier B, AD-13) — no reflective construction.\n")
-	fmt.Fprintf(buf, "func (r *Root) GetService(t reflect.Type) any {\n")
+func emitGetServiceSingletonsOnly(buf *emitter, singletons []plan.Service, disposables bool) {
+	buf.printf("// GetService dispatches by reflect.Type; construction uses no reflection.\n")
+	buf.printf("func (r *Root) GetService(t reflect.Type) any {\n")
 	emitClosedGuard(buf, "r")
 	if len(singletons) > 0 {
 		seen := make(map[string]struct{})
-		fmt.Fprintf(buf, "\tswitch t {\n")
+		buf.openTypeSwitch()
 		for _, s := range singletons {
 			if _, dup := seen[s.GoType]; dup {
 				continue
 			}
 			seen[s.GoType] = struct{}{}
 			last := lastByGoType(singletons, s.GoType)
-			fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", s.GoType)
-			fmt.Fprintf(buf, "\t\treturn %s\n", singletonGet("r", last))
+			buf.typeCase(s.GoType)
+			buf.printf("\t\treturn %s\n", singletonGet("r", last))
 		}
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t}\n")
 	}
-	fmt.Fprintf(buf, "\treturn nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn nil\n")
+	buf.printf("}\n\n")
 }
 
-func emitIsServiceLifetimes(buf *bytes.Buffer, services []plan.Service) {
-	fmt.Fprintf(buf, "func (r *Root) IsService(t reflect.Type) bool {\n")
+func emitIsServiceLifetimes(buf *emitter, services []plan.Service) {
+	buf.printf("func (r *Root) IsService(t reflect.Type) bool {\n")
 	if len(services) > 0 {
 		seen := make(map[string]struct{})
-		fmt.Fprintf(buf, "\tswitch t {\n")
+		buf.openTypeSwitch()
 		for _, s := range services {
 			if _, dup := seen[s.GoType]; dup {
 				continue
 			}
 			seen[s.GoType] = struct{}{}
-			fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", s.GoType)
-			fmt.Fprintf(buf, "\t\treturn true\n")
+			buf.typeCase(s.GoType)
+			buf.printf("\t\treturn true\n")
 		}
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t}\n")
 	}
-	fmt.Fprintf(buf, "\treturn false\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn false\n")
+	buf.printf("}\n\n")
 }
 
-func emitIsServiceSingletonsOnly(buf *bytes.Buffer, singletons []plan.Service) {
-	fmt.Fprintf(buf, "func (r *Root) IsService(t reflect.Type) bool {\n")
+func emitIsServiceSingletonsOnly(buf *emitter, singletons []plan.Service) {
+	buf.printf("func (r *Root) IsService(t reflect.Type) bool {\n")
 	if len(singletons) > 0 {
 		seen := make(map[string]struct{})
-		fmt.Fprintf(buf, "\tswitch t {\n")
+		buf.openTypeSwitch()
 		for _, s := range singletons {
 			if _, dup := seen[s.GoType]; dup {
 				continue
 			}
 			seen[s.GoType] = struct{}{}
-			fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", s.GoType)
-			fmt.Fprintf(buf, "\t\treturn true\n")
+			buf.typeCase(s.GoType)
+			buf.printf("\t\treturn true\n")
 		}
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t}\n")
 	}
-	fmt.Fprintf(buf, "\treturn false\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn false\n")
+	buf.printf("}\n\n")
 }
 
 // emitIsKeyedService writes the Root IsKeyedService (AD-16 face revised 6→7 in
@@ -613,43 +772,43 @@ func emitIsServiceSingletonsOnly(buf *bytes.Buffer, singletons []plan.Service) {
 // the nil/AnyKey/false routing remains. The type+key switch reuses the same
 // keyedServicesByGoType / distinctKeys grouping as emitGetKeyedServiceFull so the
 // two methods agree on which (type, key) pairs exist.
-func emitIsKeyedService(buf *bytes.Buffer, allKeyed []plan.Service) {
-	fmt.Fprintf(buf, "func (r *Root) IsKeyedService(t reflect.Type, key any) bool {\n")
-	fmt.Fprintf(buf, "\tif key == nil {\n")
-	fmt.Fprintf(buf, "\t\treturn r.IsService(t)\n")
-	fmt.Fprintf(buf, "\t}\n")
-	fmt.Fprintf(buf, "\tif key == godi.AnyKey {\n")
-	fmt.Fprintf(buf, "\t\treturn false\n")
-	fmt.Fprintf(buf, "\t}\n")
+func emitIsKeyedService(buf *emitter, allKeyed []plan.Service) {
+	buf.printf("func (r *Root) IsKeyedService(t reflect.Type, key any) bool {\n")
+	buf.printf("\tif key == nil {\n")
+	buf.printf("\t\treturn r.IsService(t)\n")
+	buf.printf("\t}\n")
+	buf.printf("\tif key == godi.AnyKey {\n")
+	buf.printf("\t\treturn false\n")
+	buf.printf("\t}\n")
 
 	if len(allKeyed) > 0 {
 		goTypes := distinctGoTypes(allKeyed)
-		fmt.Fprintf(buf, "\tswitch t {\n")
+		buf.openTypeSwitch()
 		for _, goType := range goTypes {
-			fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", goType)
-			fmt.Fprintf(buf, "\t\tswitch key {\n")
+			buf.typeCase(goType)
+			buf.printf("\t\tswitch key {\n")
 			group := keyedServicesByGoType(allKeyed, goType)
 			keys := distinctKeys(group)
 			for _, key := range keys {
-				fmt.Fprintf(buf, "\t\tcase %s:\n", key)
-				fmt.Fprintf(buf, "\t\t\treturn true\n")
+				buf.printf("\t\tcase %s:\n", key)
+				buf.printf("\t\t\treturn true\n")
 			}
-			fmt.Fprintf(buf, "\t\t}\n")
+			buf.printf("\t\t}\n")
 		}
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t}\n")
 	}
 
-	fmt.Fprintf(buf, "\treturn false\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn false\n")
+	buf.printf("}\n\n")
 }
 
 // emitScopeIsKeyedService writes the scope IsKeyedService delegate (root holds the
 // keyed registry; the scope only adds scoped-instance storage, so the query
 // delegates, mirroring emitScopeIsService).
-func emitScopeIsKeyedService(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "func (s *scope) IsKeyedService(t reflect.Type, key any) bool {\n")
-	fmt.Fprintf(buf, "\treturn s.root.IsKeyedService(t, key)\n")
-	fmt.Fprintf(buf, "}\n\n")
+func emitScopeIsKeyedService(buf *emitter) {
+	buf.printf("func (s *scope) IsKeyedService(t reflect.Type, key any) bool {\n")
+	buf.printf("\treturn s.root.IsKeyedService(t, key)\n")
+	buf.printf("}\n\n")
 }
 
 // emitGetKeyedService is no longer used — replaced by emitGetKeyedServiceFull.
@@ -657,7 +816,7 @@ func emitScopeIsKeyedService(buf *bytes.Buffer) {
 
 // emitGetKeyedServicesRoot is no longer used — replaced by emitGetKeyedServicesRootFull.
 
-func emitCollectionReturn(buf *bytes.Buffer, group []plan.Service, recv string) {
+func emitCollectionReturn(buf *emitter, group []plan.Service, recv string) {
 	hasErrTransient := false
 	for _, s := range group {
 		if s.Lifetime == plan.Transient && s.CtorErr {
@@ -668,54 +827,54 @@ func emitCollectionReturn(buf *bytes.Buffer, group []plan.Service, recv string) 
 	if hasErrTransient {
 		for i, s := range group {
 			if s.Lifetime == plan.Transient && s.CtorErr {
-				fmt.Fprintf(buf, "\t\tv%d, err := %s\n", i, serviceExpr(recv, s))
-				fmt.Fprintf(buf, "\t\tif err != nil {\n")
-				fmt.Fprintf(buf, "\t\t\tpanic(err)\n")
-				fmt.Fprintf(buf, "\t\t}\n")
+				buf.printf("\t\tv%d, err := %s\n", i, serviceExpr(recv, s))
+				buf.printf("\t\tif err != nil {\n")
+				buf.printf("\t\t\tpanic(err)\n")
+				buf.printf("\t\t}\n")
 			}
 		}
-		fmt.Fprintf(buf, "\t\treturn []any{")
+		buf.printf("\t\treturn []any{")
 		for i, s := range group {
 			if i > 0 {
-				fmt.Fprintf(buf, ", ")
+				buf.printf(", ")
 			}
 			if s.Lifetime == plan.Transient && s.CtorErr {
-				fmt.Fprintf(buf, "v%d", i)
+				buf.printf("v%d", i)
 			} else {
-				fmt.Fprintf(buf, "%s", serviceExpr(recv, s))
+				buf.printf("%s", serviceExpr(recv, s))
 			}
 		}
-		fmt.Fprintf(buf, "}\n")
+		buf.printf("}\n")
 	} else {
-		fmt.Fprintf(buf, "\t\treturn []any{")
+		buf.printf("\t\treturn []any{")
 		for i, s := range group {
 			if i > 0 {
-				fmt.Fprintf(buf, ", ")
+				buf.printf(", ")
 			}
-			fmt.Fprintf(buf, "%s", serviceExpr(recv, s))
+			buf.printf("%s", serviceExpr(recv, s))
 		}
-		fmt.Fprintf(buf, "}\n")
+		buf.printf("}\n")
 	}
 }
 
 // emitCreateScope writes Root.CreateScope. A scope builds its scoped services
 // on first resolution (see emitLazyAccessor), so creating one only allocates
 // the scope and its disposer.
-func emitCreateScope(buf *bytes.Buffer, hasLifetimes bool, disposables bool) {
-	fmt.Fprintf(buf, "func (r *Root) CreateScope() godi.Scope {\n")
+func emitCreateScope(buf *emitter, hasLifetimes bool, disposables bool) {
+	buf.printf("func (r *Root) CreateScope() godi.Scope {\n")
 	emitClosedGuard(buf, "r")
 	emitNewScope(buf, "r", hasLifetimes && disposables)
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("}\n\n")
 }
 
 // emitNewScope writes the statement that returns a fresh scope over root
 // expression root, with its own disposer when disposables is set.
-func emitNewScope(buf *bytes.Buffer, root string, disposables bool) {
+func emitNewScope(buf *emitter, root string, disposables bool) {
 	if disposables {
-		fmt.Fprintf(buf, "\treturn &scope{root: %s, disp: runtime.NewDisposer()}\n", root)
+		buf.printf("\treturn &scope{root: %s, disp: runtime.NewDisposer()}\n", root)
 		return
 	}
-	fmt.Fprintf(buf, "\treturn &scope{root: %s}\n", root)
+	buf.printf("\treturn &scope{root: %s}\n", root)
 }
 
 // emitClosedGuard writes the resolve-after-dispose guard at the top of a
@@ -728,14 +887,14 @@ func emitNewScope(buf *bytes.Buffer, root string, disposables bool) {
 // guard. For root recv "r" the guard is `if r.guard.Closed()`; for a scope a
 // closed ROOT also invalidates the live scope, so the guard is
 // `if s.guard.Closed() || s.root.guard.Closed()` (SPCT-12..15). Both providers panic with godi.ProviderClosedError().
-func emitClosedGuard(buf *bytes.Buffer, recv string) {
+func emitClosedGuard(buf *emitter, recv string) {
 	if recv == "s" {
-		fmt.Fprintf(buf, "\tif s.guard.Closed() || s.root.guard.Closed() {\n")
+		buf.printf("\tif s.guard.Closed() || s.root.guard.Closed() {\n")
 	} else {
-		fmt.Fprintf(buf, "\tif %s.guard.Closed() {\n", recv)
+		buf.printf("\tif %s.guard.Closed() {\n", recv)
 	}
-	fmt.Fprintf(buf, "\t\tpanic(godi.ProviderClosedError())\n")
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\t\tpanic(godi.ProviderClosedError())\n")
+	buf.printf("\t}\n")
 }
 
 // emitClose writes Root.Close through the shared godi.CloseGuard, matching the
@@ -744,38 +903,38 @@ func emitClosedGuard(buf *bytes.Buffer, recv string) {
 // the cached error (NOT a swallowed nil, F4) without releasing again or
 // blocking. When there is nothing to release, Close still closes the guard so
 // resolve-after-dispose trips, and its release returns nil.
-func emitClose(buf *bytes.Buffer, disposables, hasAsync bool) {
-	fmt.Fprintf(buf, "func (r *Root) Close() error {\n")
+func emitClose(buf *emitter, disposables, hasAsync bool) {
+	buf.printf("func (r *Root) Close() error {\n")
 	emitGuardClose(buf, "r", disposables, "CloseAll()")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("}\n\n")
 
 	// CloseAsync (structural opt-in godi.AsyncDisposable, D-2) is emitted only
 	// when async-disposable or form-B services exist (D-8). It SHARES Root's guard with
 	// Close (first-caller-wins, D-6): whichever runs first releases and caches
 	// its error; the other returns the cached err.
 	if hasAsync {
-		fmt.Fprintf(buf, "func (r *Root) CloseAsync(ctx context.Context) error {\n")
+		buf.printf("func (r *Root) CloseAsync(ctx context.Context) error {\n")
 		emitGuardClose(buf, "r", disposables, "CloseAllAsync(ctx)")
-		fmt.Fprintf(buf, "}\n\n")
+		buf.printf("}\n\n")
 	}
 }
 
 // emitGuardClose writes the body of a Close or CloseAsync method on recv: the
 // guard runs recv.disp.<closeCall> once, or a nil release when the container
 // has no disposer.
-func emitGuardClose(buf *bytes.Buffer, recv string, disposables bool, closeCall string) {
+func emitGuardClose(buf *emitter, recv string, disposables bool, closeCall string) {
 	if disposables {
-		fmt.Fprintf(buf, "\treturn %s.guard.Close(func() error { return %s.disp.%s })\n", recv, recv, closeCall)
+		buf.printf("\treturn %s.guard.Close(func() error { return %s.disp.%s })\n", recv, recv, closeCall)
 		return
 	}
-	fmt.Fprintf(buf, "\treturn %s.guard.Close(func() error { return nil })\n", recv)
+	buf.printf("\treturn %s.guard.Close(func() error { return nil })\n", recv)
 }
 
-func emitScope(buf *bytes.Buffer, singletons, scoped, transients []plan.Service, reg *plan.Registry, hasLifetimes bool, disposables, hasAsync bool, keyedScoped, keyedTransients []plan.Service) {
+func emitScope(buf *emitter, singletons, scoped, transients []plan.Service, reg *plan.Registry, hasLifetimes bool, disposables, hasAsync bool, keyedScoped, keyedTransients []plan.Service) {
 	if !hasLifetimes {
 		emitScopeLegacy(buf)
-		emitTypedAccessors(buf, singletons, nil, "s", "*scope")
-		emitGenericGetMethods(buf, "s", "*scope")
+		emitTypedAccessors(buf, singletons, nil, "s", buf.rename("*scope"))
+		emitGenericGetMethods(buf, "s", buf.rename("*scope"))
 		return
 	}
 	emitScopeStruct(buf, scoped, disposables, keyedScoped)
@@ -788,202 +947,202 @@ func emitScope(buf *bytes.Buffer, singletons, scoped, transients []plan.Service,
 	emitScopeCreateScope(buf, disposables)
 	emitScopeClose(buf, disposables, hasAsync)
 	for _, svc := range concatServices(scoped, keyedScoped) {
-		emitLazyAccessor(buf, "s", "*scope", svc, "s", reg)
+		emitLazyAccessor(buf, "s", buf.rename("*scope"), svc, "s", reg)
 	}
-	emitTransientMethods(buf, concatServices(transients, keyedTransients), "s", "*scope", reg)
-	emitTypedAccessors(buf, singletons, scoped, "s", "*scope")
-	emitGenericGetMethods(buf, "s", "*scope")
+	emitTransientMethods(buf, concatServices(transients, keyedTransients), "s", buf.rename("*scope"), reg)
+	emitTypedAccessors(buf, singletons, scoped, "s", buf.rename("*scope"))
+	emitGenericGetMethods(buf, "s", buf.rename("*scope"))
 }
 
-func emitScopeLegacy(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "type scope struct {\n")
-	fmt.Fprintf(buf, "\troot  *Root\n")
-	fmt.Fprintf(buf, "\tguard godi.CloseGuard\n")
-	fmt.Fprintf(buf, "}\n\n")
-	fmt.Fprintf(buf, "var _ godi.Scope = (*scope)(nil)\n\n")
-	fmt.Fprintf(buf, "func (s *scope) GetService(t reflect.Type) any {\n")
+func emitScopeLegacy(buf *emitter) {
+	buf.printf("type scope struct {\n")
+	buf.printf("\troot  *Root\n")
+	buf.printf("\tguard godi.CloseGuard\n")
+	buf.printf("}\n\n")
+	buf.printf("var _ godi.Scope = (*scope)(nil)\n\n")
+	buf.printf("func (s *scope) GetService(t reflect.Type) any {\n")
 	emitClosedGuard(buf, "s")
-	fmt.Fprintf(buf, "\treturn s.root.GetService(t)\n")
-	fmt.Fprintf(buf, "}\n\n")
-	fmt.Fprintf(buf, "func (s *scope) IsService(t reflect.Type) bool { return s.root.IsService(t) }\n\n")
-	fmt.Fprintf(buf, "func (s *scope) IsKeyedService(t reflect.Type, key any) bool {\n")
-	fmt.Fprintf(buf, "\treturn s.root.IsKeyedService(t, key)\n")
-	fmt.Fprintf(buf, "}\n\n")
-	fmt.Fprintf(buf, "func (s *scope) GetKeyedService(t reflect.Type, key any) any {\n")
+	buf.printf("\treturn s.root.GetService(t)\n")
+	buf.printf("}\n\n")
+	buf.printf("func (s *scope) IsService(t reflect.Type) bool { return s.root.IsService(t) }\n\n")
+	buf.printf("func (s *scope) IsKeyedService(t reflect.Type, key any) bool {\n")
+	buf.printf("\treturn s.root.IsKeyedService(t, key)\n")
+	buf.printf("}\n\n")
+	buf.printf("func (s *scope) GetKeyedService(t reflect.Type, key any) any {\n")
 	emitClosedGuard(buf, "s")
-	fmt.Fprintf(buf, "\treturn s.root.GetKeyedService(t, key)\n")
-	fmt.Fprintf(buf, "}\n\n")
-	fmt.Fprintf(buf, "func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {\n")
+	buf.printf("\treturn s.root.GetKeyedService(t, key)\n")
+	buf.printf("}\n\n")
+	buf.printf("func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {\n")
 	emitClosedGuard(buf, "s")
-	fmt.Fprintf(buf, "\treturn s.root.GetKeyedServices(t, key)\n")
-	fmt.Fprintf(buf, "}\n\n")
-	fmt.Fprintf(buf, "func (s *scope) CreateScope() godi.Scope {\n")
+	buf.printf("\treturn s.root.GetKeyedServices(t, key)\n")
+	buf.printf("}\n\n")
+	buf.printf("func (s *scope) CreateScope() godi.Scope {\n")
 	emitClosedGuard(buf, "s")
-	fmt.Fprintf(buf, "\treturn &scope{root: s.root}\n")
-	fmt.Fprintf(buf, "}\n\n")
-	fmt.Fprintf(buf, "func (s *scope) Close() error {\n")
+	buf.printf("\treturn &scope{root: s.root}\n")
+	buf.printf("}\n\n")
+	buf.printf("func (s *scope) Close() error {\n")
 	emitGuardClose(buf, "s", false, "")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("}\n\n")
 }
 
-func emitScopeStruct(buf *bytes.Buffer, scoped []plan.Service, disposables bool, keyedScoped []plan.Service) {
-	fmt.Fprintf(buf, "type scope struct {\n")
-	fmt.Fprintf(buf, "\troot *Root\n")
+func emitScopeStruct(buf *emitter, scoped []plan.Service, disposables bool, keyedScoped []plan.Service) {
+	buf.printf("type scope struct {\n")
+	buf.printf("\troot *Root\n")
 	// Each scoped service carries a construction state next to its field (see
 	// emitLazyAccessor).
 	for _, s := range concatServices(scoped, keyedScoped) {
-		fmt.Fprintf(buf, "\tf_%s %s\n", sanitizeFieldName(s.Name), s.GoType)
-		fmt.Fprintf(buf, "\tst_%s uint8\n", sanitizeFieldName(s.Name))
+		buf.printf("\tf_%s %s\n", sanitizeFieldName(s.Name), s.GoType)
+		buf.printf("\tst_%s uint8\n", sanitizeFieldName(s.Name))
 	}
 	// `guard` is declared UNCONDITIONALLY (see emitRootStruct): a closed scope
 	// must reject resolution even with nothing to release, so resolve-after-dispose
 	// matches the runtime oracle (AD-16). `disp` exists only when there is
 	// something to release.
 	if disposables {
-		fmt.Fprintf(buf, "\tdisp *runtime.Disposer\n")
+		buf.printf("\tdisp *runtime.Disposer\n")
 	}
-	fmt.Fprintf(buf, "\tguard godi.CloseGuard\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\tguard godi.CloseGuard\n")
+	buf.printf("}\n\n")
 }
 
-func emitScopeAssertion(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "var _ godi.Scope = (*scope)(nil)\n\n")
+func emitScopeAssertion(buf *emitter) {
+	buf.printf("var _ godi.Scope = (*scope)(nil)\n\n")
 }
 
 // emitScopeGetService is emitGetServiceLifetimes for the scope receiver.
-func emitScopeGetService(buf *bytes.Buffer, services []plan.Service) {
-	fmt.Fprintf(buf, "func (s *scope) GetService(t reflect.Type) any {\n")
+func emitScopeGetService(buf *emitter, services []plan.Service) {
+	buf.printf("func (s *scope) GetService(t reflect.Type) any {\n")
 	emitClosedGuard(buf, "s")
 	emitLastByGoTypeSwitch(buf, services, "s")
-	fmt.Fprintf(buf, "\treturn nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn nil\n")
+	buf.printf("}\n\n")
 }
 
-func emitScopeIsService(buf *bytes.Buffer, all []plan.Service) {
-	fmt.Fprintf(buf, "func (s *scope) IsService(t reflect.Type) bool {\n")
+func emitScopeIsService(buf *emitter, all []plan.Service) {
+	buf.printf("func (s *scope) IsService(t reflect.Type) bool {\n")
 	if len(all) > 0 {
 		seen := make(map[string]struct{})
-		fmt.Fprintf(buf, "\tswitch t {\n")
+		buf.openTypeSwitch()
 		for _, svc := range all {
 			if _, dup := seen[svc.GoType]; dup {
 				continue
 			}
 			seen[svc.GoType] = struct{}{}
-			fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", svc.GoType)
-			fmt.Fprintf(buf, "\t\treturn true\n")
+			buf.typeCase(svc.GoType)
+			buf.printf("\t\treturn true\n")
 		}
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t}\n")
 	}
-	fmt.Fprintf(buf, "\treturn false\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn false\n")
+	buf.printf("}\n\n")
 }
 
-func emitScopeGetKeyedServiceFull(buf *bytes.Buffer, allKeyed []plan.Service) {
-	fmt.Fprintf(buf, "func (s *scope) GetKeyedService(t reflect.Type, key any) any {\n")
+func emitScopeGetKeyedServiceFull(buf *emitter, allKeyed []plan.Service) {
+	buf.printf("func (s *scope) GetKeyedService(t reflect.Type, key any) any {\n")
 	emitClosedGuard(buf, "s")
-	fmt.Fprintf(buf, "\tif key == nil {\n")
-	fmt.Fprintf(buf, "\t\treturn s.GetService(t)\n")
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\tif key == nil {\n")
+	buf.printf("\t\treturn s.GetService(t)\n")
+	buf.printf("\t}\n")
 	emitAnyKeySingleGuard(buf)
 
 	if len(allKeyed) > 0 {
 		goTypes := distinctGoTypes(allKeyed)
-		fmt.Fprintf(buf, "\tswitch t {\n")
+		buf.openTypeSwitch()
 		for _, goType := range goTypes {
-			fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", goType)
-			fmt.Fprintf(buf, "\t\tswitch key {\n")
+			buf.typeCase(goType)
+			buf.printf("\t\tswitch key {\n")
 			group := keyedServicesByGoType(allKeyed, goType)
 			keys := distinctKeys(group)
 			for _, key := range keys {
 				matches := keyedServicesByKey(group, key)
 				last := matches[len(matches)-1]
-				fmt.Fprintf(buf, "\t\tcase %s:\n", key)
+				buf.printf("\t\tcase %s:\n", key)
 				emitKeyedServiceReturn(buf, last, "s")
 			}
-			fmt.Fprintf(buf, "\t\t}\n")
+			buf.printf("\t\t}\n")
 		}
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t}\n")
 	}
 
-	fmt.Fprintf(buf, "\treturn nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn nil\n")
+	buf.printf("}\n\n")
 }
 
-func emitScopeGetKeyedServicesFull(buf *bytes.Buffer, reg *plan.Registry, unkeyedAll, allKeyed []plan.Service) {
+func emitScopeGetKeyedServicesFull(buf *emitter, reg *plan.Registry, unkeyedAll, allKeyed []plan.Service) {
 
-	fmt.Fprintf(buf, "func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {\n")
+	buf.printf("func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {\n")
 	emitClosedGuard(buf, "s")
 
 	if len(allKeyed) == 0 {
-		fmt.Fprintf(buf, "\tif key != nil {\n")
-		fmt.Fprintf(buf, "\t\treturn nil\n")
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\tif key != nil {\n")
+		buf.printf("\t\treturn nil\n")
+		buf.printf("\t}\n")
 		if len(unkeyedAll) > 0 {
 			seen := make(map[string]struct{})
-			fmt.Fprintf(buf, "\tswitch t {\n")
+			buf.openTypeSwitch()
 			for _, sv := range unkeyedAll {
 				if _, dup := seen[sv.GoType]; dup {
 					continue
 				}
 				seen[sv.GoType] = struct{}{}
 				group := servicesByGoType(unkeyedAll, sv.GoType)
-				fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", sv.GoType)
+				buf.typeCase(sv.GoType)
 				emitCollectionReturn(buf, group, "s")
 			}
-			fmt.Fprintf(buf, "\t}\n")
+			buf.printf("\t}\n")
 		}
-		fmt.Fprintf(buf, "\treturn nil\n")
-		fmt.Fprintf(buf, "}\n\n")
+		buf.printf("\treturn nil\n")
+		buf.printf("}\n\n")
 		return
 	}
 
-	fmt.Fprintf(buf, "\tif key == nil {\n")
+	buf.printf("\tif key == nil {\n")
 	if len(unkeyedAll) > 0 {
 		seen := make(map[string]struct{})
-		fmt.Fprintf(buf, "\t\tswitch t {\n")
+		buf.printf("\t\tswitch t {\n")
 		for _, sv := range unkeyedAll {
 			if _, dup := seen[sv.GoType]; dup {
 				continue
 			}
 			seen[sv.GoType] = struct{}{}
 			group := servicesByGoType(unkeyedAll, sv.GoType)
-			fmt.Fprintf(buf, "\t\tcase reflect.TypeFor[%s]():\n", sv.GoType)
+			buf.printf("\t\tcase reflect.TypeFor[%s]():\n", sv.GoType)
 			emitCollectionReturnIndented(buf, group, "s", "\t\t")
 		}
-		fmt.Fprintf(buf, "\t\t}\n")
+		buf.printf("\t\t}\n")
 	}
-	fmt.Fprintf(buf, "\t\treturn nil\n")
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\t\treturn nil\n")
+	buf.printf("\t}\n")
 
 	emitAnyKeyQueryBranch(buf, reg, "s")
 
 	goTypes := distinctGoTypes(allKeyed)
-	fmt.Fprintf(buf, "\tswitch t {\n")
+	buf.openTypeSwitch()
 	for _, goType := range goTypes {
-		fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", goType)
-		fmt.Fprintf(buf, "\t\tswitch key {\n")
+		buf.typeCase(goType)
+		buf.printf("\t\tswitch key {\n")
 		group := keyedServicesByGoType(allKeyed, goType)
 		keys := distinctKeys(group)
 		for _, key := range keys {
 			matches := keyedServicesByKey(group, key)
-			fmt.Fprintf(buf, "\t\tcase %s:\n", key)
+			buf.printf("\t\tcase %s:\n", key)
 			emitKeyedCollectionReturn(buf, matches, "s")
 		}
-		fmt.Fprintf(buf, "\t\t}\n")
+		buf.printf("\t\t}\n")
 	}
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\t}\n")
 
-	fmt.Fprintf(buf, "\treturn nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn nil\n")
+	buf.printf("}\n\n")
 }
 
 // emitScopeCreateScope writes scope.CreateScope: a nested scope over the same
 // Root, allocated without building anything (see emitCreateScope).
-func emitScopeCreateScope(buf *bytes.Buffer, disposables bool) {
-	fmt.Fprintf(buf, "func (s *scope) CreateScope() godi.Scope {\n")
+func emitScopeCreateScope(buf *emitter, disposables bool) {
+	buf.printf("func (s *scope) CreateScope() godi.Scope {\n")
 	emitClosedGuard(buf, "s")
 	emitNewScope(buf, "s.root", disposables)
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("}\n\n")
 }
 
 // emitScopeClose writes scope.Close, idempotent and matching the runtime oracle
@@ -991,16 +1150,16 @@ func emitScopeCreateScope(buf *bytes.Buffer, disposables bool) {
 // later call returns the cached error (not nil) when there are disposables; when
 // there is nothing to release Close still closes the guard so
 // resolve-after-dispose trips.
-func emitScopeClose(buf *bytes.Buffer, disposables, hasAsync bool) {
-	fmt.Fprintf(buf, "func (s *scope) Close() error {\n")
+func emitScopeClose(buf *emitter, disposables, hasAsync bool) {
+	buf.printf("func (s *scope) Close() error {\n")
 	emitGuardClose(buf, "s", disposables, "CloseAll()")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("}\n\n")
 	// scope.CloseAsync mirrors Root.CloseAsync (D-6 shared guard, D-2 structural
 	// opt-in), emitted only when async-disposable or form-B services exist (D-8).
 	if hasAsync {
-		fmt.Fprintf(buf, "func (s *scope) CloseAsync(ctx context.Context) error {\n")
+		buf.printf("func (s *scope) CloseAsync(ctx context.Context) error {\n")
 		emitGuardClose(buf, "s", disposables, "CloseAllAsync(ctx)")
-		fmt.Fprintf(buf, "}\n\n")
+		buf.printf("}\n\n")
 	}
 }
 
@@ -1009,30 +1168,30 @@ func emitScopeClose(buf *bytes.Buffer, disposables, hasAsync bool) {
 // first checks the closed guard like GetService does: a singleton would come
 // back already released, and a scoped instance built into a closed provider
 // would be tracked by a disposer that has already run.
-func emitTypedAccessors(buf *bytes.Buffer, singletons, scoped []plan.Service, recv, typeName string) {
+func emitTypedAccessors(buf *emitter, singletons, scoped []plan.Service, recv, typeName string) {
 	for _, s := range concatServices(singletons, scoped) {
 		if s.Positional {
 			continue
 		}
 		expr := serviceExpr(recv, s)
-		fmt.Fprintf(buf, "func (%s %s) %s() %s {\n", recv, typeName, s.Name, s.GoType)
+		buf.printf("func (%s %s) %s() %s {\n", recv, typeName, s.Name, s.GoType)
 		emitClosedGuard(buf, recv)
-		fmt.Fprintf(buf, "\treturn %s\n", expr)
-		fmt.Fprintf(buf, "}\n\n")
+		buf.printf("\treturn %s\n", expr)
+		buf.printf("}\n\n")
 	}
 }
 
-func emitGenericGetMethods(buf *bytes.Buffer, recv, typeName string) {
-	fmt.Fprintf(buf, "func (%s %s) Get[T any]() (T, bool) {\n", recv, typeName)
-	fmt.Fprintf(buf, "\tv := %s.GetService(reflect.TypeFor[T]())\n", recv)
-	fmt.Fprintf(buf, "\tif v == nil {\n\t\tvar zero T\n\t\treturn zero, false\n\t}\n")
-	fmt.Fprintf(buf, "\tt, ok := v.(T)\n")
-	fmt.Fprintf(buf, "\treturn t, ok\n}\n\n")
+func emitGenericGetMethods(buf *emitter, recv, typeName string) {
+	buf.printf("func (%s %s) Get[T any]() (T, bool) {\n", recv, typeName)
+	buf.printf("\tv := %s.GetService(reflect.TypeFor[T]())\n", recv)
+	buf.printf("\tif v == nil {\n\t\tvar zero T\n\t\treturn zero, false\n\t}\n")
+	buf.printf("\tt, ok := v.(T)\n")
+	buf.printf("\treturn t, ok\n}\n\n")
 
-	fmt.Fprintf(buf, "func (%s %s) GetRequired[T any]() T {\n", recv, typeName)
-	fmt.Fprintf(buf, "\tif v, ok := %s.Get[T](); ok {\n\t\treturn v\n\t}\n", recv)
-	fmt.Fprintf(buf, "\tgodi.GetRequiredPanic[T]()\n")
-	fmt.Fprintf(buf, "\tpanic(\"unreachable\")\n}\n\n")
+	buf.printf("func (%s %s) GetRequired[T any]() T {\n", recv, typeName)
+	buf.printf("\tif v, ok := %s.Get[T](); ok {\n\t\treturn v\n\t}\n", recv)
+	buf.printf("\tgodi.GetRequiredPanic[T]()\n")
+	buf.printf("\tpanic(\"unreachable\")\n}\n\n")
 }
 
 func concatServices(slices ...[]plan.Service) []plan.Service {
@@ -1080,7 +1239,7 @@ func hasAsyncDisposables(services []plan.Service) bool {
 func sanitizeFieldName(name string) string {
 	var b strings.Builder
 	for _, c := range name {
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) || c == '_' {
 			b.WriteRune(c)
 		} else {
 			b.WriteByte('_')
@@ -1089,129 +1248,129 @@ func sanitizeFieldName(name string) string {
 	return b.String()
 }
 
-func emitGetKeyedServiceFull(buf *bytes.Buffer, allKeyed []plan.Service) {
-	fmt.Fprintf(buf, "func (r *Root) GetKeyedService(t reflect.Type, key any) any {\n")
+func emitGetKeyedServiceFull(buf *emitter, allKeyed []plan.Service) {
+	buf.printf("func (r *Root) GetKeyedService(t reflect.Type, key any) any {\n")
 	emitClosedGuard(buf, "r")
-	fmt.Fprintf(buf, "\tif key == nil {\n")
-	fmt.Fprintf(buf, "\t\treturn r.GetService(t)\n")
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\tif key == nil {\n")
+	buf.printf("\t\treturn r.GetService(t)\n")
+	buf.printf("\t}\n")
 	emitAnyKeySingleGuard(buf)
 
 	if len(allKeyed) > 0 {
 		goTypes := distinctGoTypes(allKeyed)
-		fmt.Fprintf(buf, "\tswitch t {\n")
+		buf.openTypeSwitch()
 		for _, goType := range goTypes {
-			fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", goType)
-			fmt.Fprintf(buf, "\t\tswitch key {\n")
+			buf.typeCase(goType)
+			buf.printf("\t\tswitch key {\n")
 			group := keyedServicesByGoType(allKeyed, goType)
 			keys := distinctKeys(group)
 			for _, key := range keys {
 				matches := keyedServicesByKey(group, key)
 				last := matches[len(matches)-1]
-				fmt.Fprintf(buf, "\t\tcase %s:\n", key)
+				buf.printf("\t\tcase %s:\n", key)
 				emitKeyedServiceReturn(buf, last, "r")
 			}
-			fmt.Fprintf(buf, "\t\t}\n")
+			buf.printf("\t\t}\n")
 		}
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\t}\n")
 	}
 
-	fmt.Fprintf(buf, "\treturn nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn nil\n")
+	buf.printf("}\n\n")
 }
 
-func emitKeyedServiceReturn(buf *bytes.Buffer, s plan.Service, recv string) {
+func emitKeyedServiceReturn(buf *emitter, s plan.Service, recv string) {
 	emitServiceReturn(buf, s, recv, "\t\t")
 }
 
 // emitServiceReturn writes the single-resolve return of s in receiver context
 // recv, one level deeper than indent. An error-returning transient's New<N> is
 // bound first and its error panics.
-func emitServiceReturn(buf *bytes.Buffer, s plan.Service, recv, indent string) {
+func emitServiceReturn(buf *emitter, s plan.Service, recv, indent string) {
 	if s.Lifetime == plan.Transient && s.CtorErr {
-		fmt.Fprintf(buf, "%s\tv, err := %s\n", indent, serviceExpr(recv, s))
-		fmt.Fprintf(buf, "%s\tif err != nil {\n", indent)
-		fmt.Fprintf(buf, "%s\t\tpanic(err)\n", indent)
-		fmt.Fprintf(buf, "%s\t}\n", indent)
-		fmt.Fprintf(buf, "%s\treturn v\n", indent)
+		buf.printf("%s\tv, err := %s\n", indent, serviceExpr(recv, s))
+		buf.printf("%s\tif err != nil {\n", indent)
+		buf.printf("%s\t\tpanic(err)\n", indent)
+		buf.printf("%s\t}\n", indent)
+		buf.printf("%s\treturn v\n", indent)
 		return
 	}
-	fmt.Fprintf(buf, "%s\treturn %s\n", indent, serviceExpr(recv, s))
+	buf.printf("%s\treturn %s\n", indent, serviceExpr(recv, s))
 }
 
 // emitGetKeyedServicesRootFull writes Root.GetKeyedServices. unkeyedAll and
 // allKeyed are in registration order, so each collection lists its type's (or
 // (type, key)'s) registrations in registration order, each element resolved by
 // its own lifetime through serviceExpr (eval fix A4).
-func emitGetKeyedServicesRootFull(buf *bytes.Buffer, reg *plan.Registry, unkeyedAll, allKeyed []plan.Service) {
+func emitGetKeyedServicesRootFull(buf *emitter, reg *plan.Registry, unkeyedAll, allKeyed []plan.Service) {
 
-	fmt.Fprintf(buf, "func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {\n")
+	buf.printf("func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {\n")
 	emitClosedGuard(buf, "r")
 
 	if len(allKeyed) == 0 {
-		fmt.Fprintf(buf, "\tif key != nil {\n")
-		fmt.Fprintf(buf, "\t\treturn nil\n")
-		fmt.Fprintf(buf, "\t}\n")
+		buf.printf("\tif key != nil {\n")
+		buf.printf("\t\treturn nil\n")
+		buf.printf("\t}\n")
 		if len(unkeyedAll) > 0 {
 			seen := make(map[string]struct{})
-			fmt.Fprintf(buf, "\tswitch t {\n")
+			buf.openTypeSwitch()
 			for _, s := range unkeyedAll {
 				if _, dup := seen[s.GoType]; dup {
 					continue
 				}
 				seen[s.GoType] = struct{}{}
 				group := servicesByGoType(unkeyedAll, s.GoType)
-				fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", s.GoType)
+				buf.typeCase(s.GoType)
 				emitCollectionReturn(buf, group, "r")
 			}
-			fmt.Fprintf(buf, "\t}\n")
+			buf.printf("\t}\n")
 		}
-		fmt.Fprintf(buf, "\treturn nil\n")
-		fmt.Fprintf(buf, "}\n\n")
+		buf.printf("\treturn nil\n")
+		buf.printf("}\n\n")
 		return
 	}
 
-	fmt.Fprintf(buf, "\tif key == nil {\n")
+	buf.printf("\tif key == nil {\n")
 	if len(unkeyedAll) > 0 {
 		seen := make(map[string]struct{})
-		fmt.Fprintf(buf, "\t\tswitch t {\n")
+		buf.printf("\t\tswitch t {\n")
 		for _, s := range unkeyedAll {
 			if _, dup := seen[s.GoType]; dup {
 				continue
 			}
 			seen[s.GoType] = struct{}{}
 			group := servicesByGoType(unkeyedAll, s.GoType)
-			fmt.Fprintf(buf, "\t\tcase reflect.TypeFor[%s]():\n", s.GoType)
+			buf.printf("\t\tcase reflect.TypeFor[%s]():\n", s.GoType)
 			emitCollectionReturnIndented(buf, group, "r", "\t\t")
 		}
-		fmt.Fprintf(buf, "\t\t}\n")
+		buf.printf("\t\t}\n")
 	}
-	fmt.Fprintf(buf, "\t\treturn nil\n")
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\t\treturn nil\n")
+	buf.printf("\t}\n")
 
 	emitAnyKeyQueryBranch(buf, reg, "r")
 
 	goTypes := distinctGoTypes(allKeyed)
-	fmt.Fprintf(buf, "\tswitch t {\n")
+	buf.openTypeSwitch()
 	for _, goType := range goTypes {
-		fmt.Fprintf(buf, "\tcase reflect.TypeFor[%s]():\n", goType)
-		fmt.Fprintf(buf, "\t\tswitch key {\n")
+		buf.typeCase(goType)
+		buf.printf("\t\tswitch key {\n")
 		group := keyedServicesByGoType(allKeyed, goType)
 		keys := distinctKeys(group)
 		for _, key := range keys {
 			matches := keyedServicesByKey(group, key)
-			fmt.Fprintf(buf, "\t\tcase %s:\n", key)
+			buf.printf("\t\tcase %s:\n", key)
 			emitKeyedCollectionReturn(buf, matches, "r")
 		}
-		fmt.Fprintf(buf, "\t\t}\n")
+		buf.printf("\t\t}\n")
 	}
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\t}\n")
 
-	fmt.Fprintf(buf, "\treturn nil\n")
-	fmt.Fprintf(buf, "}\n\n")
+	buf.printf("\treturn nil\n")
+	buf.printf("}\n\n")
 }
 
-func emitCollectionReturnIndented(buf *bytes.Buffer, group []plan.Service, recv, indent string) {
+func emitCollectionReturnIndented(buf *emitter, group []plan.Service, recv, indent string) {
 	hasErrTransient := false
 	for _, s := range group {
 		if s.Lifetime == plan.Transient && s.CtorErr {
@@ -1222,40 +1381,40 @@ func emitCollectionReturnIndented(buf *bytes.Buffer, group []plan.Service, recv,
 	if hasErrTransient {
 		for i, s := range group {
 			if s.Lifetime == plan.Transient && s.CtorErr {
-				fmt.Fprintf(buf, "%s\tv%d, err := %s\n", indent, i, serviceExpr(recv, s))
-				fmt.Fprintf(buf, "%s\tif err != nil {\n", indent)
-				fmt.Fprintf(buf, "%s\t\tpanic(err)\n", indent)
-				fmt.Fprintf(buf, "%s\t}\n", indent)
+				buf.printf("%s\tv%d, err := %s\n", indent, i, serviceExpr(recv, s))
+				buf.printf("%s\tif err != nil {\n", indent)
+				buf.printf("%s\t\tpanic(err)\n", indent)
+				buf.printf("%s\t}\n", indent)
 			}
 		}
-		fmt.Fprintf(buf, "%s\treturn []any{", indent)
+		buf.printf("%s\treturn []any{", indent)
 		for i, s := range group {
 			if i > 0 {
-				fmt.Fprintf(buf, ", ")
+				buf.printf(", ")
 			}
 			if s.Lifetime == plan.Transient && s.CtorErr {
-				fmt.Fprintf(buf, "v%d", i)
+				buf.printf("v%d", i)
 			} else {
-				fmt.Fprintf(buf, "%s", serviceExpr(recv, s))
+				buf.printf("%s", serviceExpr(recv, s))
 			}
 		}
-		fmt.Fprintf(buf, "}\n")
+		buf.printf("}\n")
 	} else {
-		fmt.Fprintf(buf, "%s\treturn []any{", indent)
+		buf.printf("%s\treturn []any{", indent)
 		for i, s := range group {
 			if i > 0 {
-				fmt.Fprintf(buf, ", ")
+				buf.printf(", ")
 			}
-			fmt.Fprintf(buf, "%s", serviceExpr(recv, s))
+			buf.printf("%s", serviceExpr(recv, s))
 		}
-		fmt.Fprintf(buf, "}\n")
+		buf.printf("}\n")
 	}
 }
 
 // emitKeyedCollectionReturn writes the return of a keyed collection resolve; it
 // shares emitCollectionReturnIndented so error-returning transients are bound
 // and panic exactly as in the unkeyed collections.
-func emitKeyedCollectionReturn(buf *bytes.Buffer, services []plan.Service, recv string) {
+func emitKeyedCollectionReturn(buf *emitter, services []plan.Service, recv string) {
 	emitCollectionReturnIndented(buf, services, recv, "\t\t")
 }
 
@@ -1265,10 +1424,10 @@ func emitKeyedCollectionReturn(buf *bytes.Buffer, services []plan.Service, recv 
 // panics even with no keyed registration or a matching concrete key (AD-17). The
 // panic value comes from godi.AnyKeySingleResolveError — the SAME error source the
 // runtime uses — so generated code needs no fmt import (D-2).
-func emitAnyKeySingleGuard(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "\tif key == godi.AnyKey {\n")
-	fmt.Fprintf(buf, "\t\tpanic(godi.AnyKeySingleResolveError(t))\n")
-	fmt.Fprintf(buf, "\t}\n")
+func emitAnyKeySingleGuard(buf *emitter) {
+	buf.printf("\tif key == godi.AnyKey {\n")
+	buf.printf("\t\tpanic(godi.AnyKeySingleResolveError(t))\n")
+	buf.printf("\t}\n")
 }
 
 // emitAnyKeyQueryBranch emits the GetKeyedServices(AnyKey) branch shared by Root
@@ -1279,20 +1438,20 @@ func emitAnyKeySingleGuard(buf *bytes.Buffer) {
 // excluded for free. recv is "r" (Root) or "s" (scope); the per-service field
 // references reuse emitKeyedCollectionReturn, identical to the concrete-key path,
 // so AnyKey-query and concrete-key resolution share the same instances.
-func emitAnyKeyQueryBranch(buf *bytes.Buffer, reg *plan.Registry, recv string) {
+func emitAnyKeyQueryBranch(buf *emitter, reg *plan.Registry, recv string) {
 	keyed := reg.KeyedServices()
-	fmt.Fprintf(buf, "\tif key == godi.AnyKey {\n")
+	buf.printf("\tif key == godi.AnyKey {\n")
 	if len(keyed) > 0 {
-		fmt.Fprintf(buf, "\t\tswitch t {\n")
+		buf.printf("\t\tswitch t {\n")
 		for _, goType := range distinctGoTypes(keyed) {
 			group := keyedServicesByGoType(keyed, goType)
-			fmt.Fprintf(buf, "\t\tcase reflect.TypeFor[%s]():\n", goType)
+			buf.printf("\t\tcase reflect.TypeFor[%s]():\n", goType)
 			emitKeyedCollectionReturn(buf, group, recv)
 		}
-		fmt.Fprintf(buf, "\t\t}\n")
+		buf.printf("\t\t}\n")
 	}
-	fmt.Fprintf(buf, "\t\treturn nil\n")
-	fmt.Fprintf(buf, "\t}\n")
+	buf.printf("\t\treturn nil\n")
+	buf.printf("\t}\n")
 }
 
 func distinctGoTypes(services []plan.Service) []string {

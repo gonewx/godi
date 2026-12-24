@@ -17,6 +17,17 @@ godi 所有值得注意的变更都记录在这里。格式遵循
    生成器会逐条给出位置。
 3. 名称和类型都相同的重复注册，把 `root.X()`、`root.X__2()`、`root.NewX()` 换成 `GetRequired`、
    `GetServices` 或键控注册。
+4. 如果包里有名为 `rootTypeIndex` 的声明，改名或传 `-root`。
+
+### Added
+
+- 生成器新增 `-root <Name>`，用来命名容器类型，适用于已经声明了 `Root`、`NewRoot` 或 `scope` 的包。
+  这类冲突会连同位置一起报告。
+- 容器生成到同一个包时，形态 A 接受未导出的构造函数 `newFoo`，对应 `Foo` 和 `foo`。`New{Impl}` 仍然
+  优先。
+- 形态 A 的构造函数和 `activator` 的构造函数可以是可变参数的。容器会传入元素类型的全部注册，没有就
+  不传；activator 传入其他参数用剩的显式实参。
+- `runtime.Disposer.Discard` 释放构建失败后留下的实例，由生成的容器调用。
 
 ### Changed
 
@@ -28,6 +39,16 @@ godi 所有值得注意的变更都记录在这里。格式遵循
   就可能让这类访问器返回另一个实例，而且编译不报错。
 - **破坏性变更：** singleton 的类型化访问器和 transient 的 `New<Name>()` 在 `Close` 之后会 panic
   `ErrProviderClosed`，与其他解析调用一致。以前会返回已释放的实例，或新建一个永远不释放的实例。
+- 构造函数参数 `[]T` 在 `T` 没有任何注册时，如果 `T` 是具名接口就是空列表。以前算缺失依赖；其他元素
+  类型仍然如此。
+- `Close` 或 `CloseAsync` 方法里的 panic 不再从关闭容器的调用中抛出：它会作为 error 返回，其余实例照常
+  释放。
+- 服务类型达到 16 个的容器改用 map 查找服务。在有 159 个类型的容器里，最慢的一次查找约 16 ns。
+- 生成器从导出数据读取依赖，读不了时退回源码。在大项目上，依赖编译过之后，CPU 时间降到三分之一，内存
+  不到一半。`golang.org/x/tools` 升级到 v0.52.0。
+- 缺失的注册只报告一次，并列出依赖它的服务，不再每个服务各报一行。
+- 实现不符合服务类型时，在注册的位置报告，并指出缺少的方法，不再指向并未写出的容器文件。
+- 错误信息和生成的注释不再引用内部决策编号。
 - `NewRoot()` 返回的 error 会指出是哪个 singleton 构造失败（新增辅助函数 `godi.ServiceBuildError`，
   由生成的容器调用）。
 - `Get`、`GetRequired`、`GetServices` 与 `Provider.GetService` 的 godoc 写明：
@@ -43,6 +64,18 @@ godi 所有值得注意的变更都记录在这里。格式遵循
   那个同名标识符，或绑定到容器本身。
 - 封闭泛型实现配非泛型构造函数（`Repo[User]` 配 `NewRepo()`）不再让生成器崩溃；类型参数个数不一致
   会作为错误报告。
+- `Foo` 同时注册为 `*Foo` 和 `IFoo` 时，需要 `*Foo` 的构造函数总是得到 `*Foo` 那条注册，与顺序无关。
+  以前会生成失败。
+- 开头相同的长字符串 key，以及只有非 ASCII 文字不同的 key（如 `"主库"` 和 `"从库"`）不再冲突。
+- 依赖包编译不过时会如实报告，不再报 `invalid type is not registered`；目录里的旧容器不再掩盖无法解析
+  的 import。
+- `go doc` 不再把生成代码标记显示为包文档。
+- `NewRoot()` 或 `Builder.Build` 失败时，只实现 `CloseAsync` 的 singleton 也会释放。
+- 运行时 provider：`Build` 的 error 会包装原因；singleton 按固定顺序构造，因此也按固定顺序释放；scoped
+  服务之间的循环会 panic `ErrCircularDependency`，不再栈溢出；不可比较的 key 在解析时算未命中，在注册
+  时给出明确的 panic。
+- activator：与 nil 接口一起返回的 error 不再被类型错误取代；能接收全部显式实参的构造函数优先于会忽略
+  其中一部分的更长的构造函数。
 
 ## [0.2.0] - 2026-11-13
 

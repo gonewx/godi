@@ -44,10 +44,8 @@ conformance 共享容器（`codegen.NewRoot()`）的异步 fakes 注册为 **Tra
 
 ## 引用
 
-- ARCHITECTURE-SPINE.md AD-16（Provider 七方法面 + **修订记录 Story 6-3**：异步释放 = 结构性 opt-in，非七方法面变更）
-- ARCHITECTURE-SPINE.md Deferred 行 250（异步释放接口候选 `Close(ctx)`——本 Story revisit 落地，方法名墙否决候选、改 `CloseAsync`）
-- ARCHITECTURE-SPINE.md AD-11/12/13/15（Disposable `types.Implements` 静态判 + Tier B 断言 + 覆盖义务 / Path γ）
-- Story 6.3 Dev Notes D-1..D-9（`_bmad-output/implementation-artifacts/6-3-async-scope-dispose.md`）
+- [架构决策](../docs/zh/architecture.md) AD-16（Provider 七方法面 + **修订记录 Story 6-3**：异步释放 = 结构性 opt-in，非七方法面变更）
+- [架构决策](../docs/zh/architecture.md) AD-11/12/13/15（Disposable `types.Implements` 静态判 + Tier B 断言 + 覆盖义务 / Path γ）
 - dotnet `.../Abstractions/src/AsyncServiceScope.cs`、`.../src/ServiceLookup/ServiceProviderEngineScope.cs`、`Strings.resx` 行 162-163
 - `conformance/threshold_async_test.go`（AsyncServiceScopeTests 6 覆盖 gate）、`conformance/threshold_spct_test.go`（12 async 项 na→adapted 重分类）
 - deferred-work.md 行 32（12 async 项）+ 行 187（nested/self-resolve）——本 Story 消化

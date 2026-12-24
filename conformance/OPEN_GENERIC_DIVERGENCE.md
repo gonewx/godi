@@ -42,8 +42,8 @@ godi 在 generator 层**无开放泛型概念**（AD-4/AD-10）：
 
 ## 引用
 
-- ARCHITECTURE-SPINE.md AD-4：开放泛型物化 Model 1（Mechanism A）
-- ARCHITECTURE-SPINE.md AD-10：编译期约束满足
+- [架构决策](../docs/zh/architecture.md) AD-4：开放泛型物化 Model 1（Mechanism A）
+- [架构决策](../docs/zh/architecture.md) AD-10：编译期约束满足
 - 各 Story deferred-work.md 详细差异标注：
   - Story 4.1 (接触点 1)：`deferred-work.md` Story 4-1 section
   - Story 4.2 (接触点 2-5)：`deferred-work.md` Story 4-2 section
