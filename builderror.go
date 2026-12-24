@@ -19,6 +19,20 @@ func CircularDependencyError(service string) error {
 	return fmt.Errorf("%w: %s is already being constructed", ErrCircularDependency, service)
 }
 
+// ServiceBuildError is BuildError for a failure while service was being
+// constructed: the message names it, so a panic such as a nil dereference in a
+// constructor can be traced to a registration. An empty service gives the same
+// result as BuildError.
+func ServiceBuildError(service string, recovered any) error {
+	if service == "" {
+		return BuildError(recovered)
+	}
+	if e, ok := recovered.(error); ok {
+		return fmt.Errorf("godi: container build failed: constructing %s: %w", service, e)
+	}
+	return fmt.Errorf("godi: container build failed: constructing %s: %v", service, recovered)
+}
+
 // BuildError converts a value recovered from a panic during a generated
 // NewRoot into the error NewRoot returns. An error value stays reachable through
 // errors.Is / errors.As; any other value is formatted with %v.

@@ -266,6 +266,8 @@ func emitRootStruct(buf *bytes.Buffer, singletons, scoped []plan.Service, dispos
 		fmt.Fprintf(buf, "\tdisp *runtime.Disposer\n")
 	}
 	fmt.Fprintf(buf, "\tguard godi.CloseGuard\n")
+	// The innermost singleton whose construction failed, for NewRoot's error.
+	fmt.Fprintf(buf, "\tfailed string\n")
 	fmt.Fprintf(buf, "}\n\n")
 }
 
@@ -282,7 +284,7 @@ func emitProviderAssertion(buf *bytes.Buffer) {
 // NewRoot builds none. Any panic while building (a factory resolving an
 // unregistered service, a cycle through form-B factories, a constructor error)
 // is recovered: tracked disposables are released and the panic is returned as
-// godi.BuildError.
+// godi.ServiceBuildError, naming the singleton that failed.
 func emitNewRoot(buf *bytes.Buffer, singletons, keyedSingletons []plan.Service, disposables bool) {
 	fmt.Fprintf(buf, "// NewRoot builds every singleton. A panic during construction is returned as\n")
 	fmt.Fprintf(buf, "// an error after tracked disposables are released.\n")
@@ -296,7 +298,7 @@ func emitNewRoot(buf *bytes.Buffer, singletons, keyedSingletons []plan.Service, 
 	if disposables {
 		fmt.Fprintf(buf, "\t\t\t_ = r.disp.CloseAll()\n")
 	}
-	fmt.Fprintf(buf, "\t\t\troot, err = nil, godi.BuildError(rec)\n")
+	fmt.Fprintf(buf, "\t\t\troot, err = nil, godi.ServiceBuildError(r.failed, rec)\n")
 	fmt.Fprintf(buf, "\t\t}\n")
 	fmt.Fprintf(buf, "\t}()\n")
 
@@ -316,9 +318,14 @@ func emitNewRoot(buf *bytes.Buffer, singletons, keyedSingletons []plan.Service, 
 // half-built instance. recv/recvType name the receiver that owns the field;
 // depCtx is the receiver context dependency expressions are rendered in (see
 // singleDepExpr). A constructor error panics: NewRoot recovers it for a
-// singleton; for a scoped service it reaches the resolution site.
+// singleton; for a scoped service it reaches the resolution site. A singleton
+// accessor also records its name in Root's failed field when construction
+// panics. Deferred calls run innermost first, so the first one to record is the
+// service that failed rather than the one that asked for it; a success clears
+// the record, because the factory recovered from its dependency's failure.
 func emitLazyAccessor(buf *bytes.Buffer, recv, recvType string, s plan.Service, depCtx string, reg *plan.Registry) {
 	n := sanitizeFieldName(s.Name)
+	recordsFailure := s.Lifetime == plan.Singleton
 	fmt.Fprintf(buf, "func (%s %s) get_%s() %s {\n", recv, recvType, n, s.GoType)
 	fmt.Fprintf(buf, "\tif %s.st_%s == 2 {\n", recv, n)
 	fmt.Fprintf(buf, "\t\treturn %s.f_%s\n", recv, n)
@@ -330,6 +337,11 @@ func emitLazyAccessor(buf *bytes.Buffer, recv, recvType string, s plan.Service, 
 	fmt.Fprintf(buf, "\tdefer func() {\n")
 	fmt.Fprintf(buf, "\t\tif %s.st_%s != 2 {\n", recv, n)
 	fmt.Fprintf(buf, "\t\t\t%s.st_%s = 0\n", recv, n)
+	if recordsFailure {
+		fmt.Fprintf(buf, "\t\t\tif %s.failed == \"\" {\n", recv)
+		fmt.Fprintf(buf, "\t\t\t\t%s.failed = %q\n", recv, s.Name)
+		fmt.Fprintf(buf, "\t\t\t}\n")
+	}
 	fmt.Fprintf(buf, "\t\t}\n")
 	fmt.Fprintf(buf, "\t}()\n")
 	switch {
@@ -348,6 +360,9 @@ func emitLazyAccessor(buf *bytes.Buffer, recv, recvType string, s plan.Service, 
 	fmt.Fprintf(buf, "\t%s.f_%s = v\n", recv, n)
 	emitTrack(buf, recv, "v", s)
 	fmt.Fprintf(buf, "\t%s.st_%s = 2\n", recv, n)
+	if recordsFailure {
+		fmt.Fprintf(buf, "\t%s.failed = \"\"\n", recv)
+	}
 	fmt.Fprintf(buf, "\treturn v\n")
 	fmt.Fprintf(buf, "}\n\n")
 }
@@ -359,8 +374,8 @@ func emitLazyAccessor(buf *bytes.Buffer, recv, recvType string, s plan.Service, 
 // the same dependency taken twice gets two temporaries — and its error is
 // handled by errAction ("panic(err)" or "return nil, err").
 func ctorDepArgs(buf *bytes.Buffer, deps []string, ctx string, reg *plan.Registry, errAction string) string {
-	errTemp := func(name, svc string) string {
-		fmt.Fprintf(buf, "\t%s, err := %s.New%s()\n", name, ctx, svc)
+	errTemp := func(name string, s plan.Service) string {
+		fmt.Fprintf(buf, "\t%s, err := %s.%s()\n", name, ctx, transientMethod(s))
 		fmt.Fprintf(buf, "\tif err != nil {\n")
 		fmt.Fprintf(buf, "\t\t%s\n", errAction)
 		fmt.Fprintf(buf, "\t}\n")
@@ -373,7 +388,7 @@ func ctorDepArgs(buf *bytes.Buffer, deps []string, ctx string, reg *plan.Registr
 			elems := make([]string, len(services))
 			for j, s := range services {
 				if s.Lifetime == plan.Transient && s.CtorErr {
-					elems[j] = errTemp(fmt.Sprintf("d%d_%d", i, j), s.Name)
+					elems[j] = errTemp(fmt.Sprintf("d%d_%d", i, j), s)
 					continue
 				}
 				elems[j] = singleDepExpr(s.Name, ctx, reg)
@@ -382,7 +397,7 @@ func ctorDepArgs(buf *bytes.Buffer, deps []string, ctx string, reg *plan.Registr
 			continue
 		}
 		if s, ok := reg.Lookup(d); ok && s.Lifetime == plan.Transient && s.CtorErr {
-			parts[i] = errTemp(fmt.Sprintf("d%d", i), d)
+			parts[i] = errTemp(fmt.Sprintf("d%d", i), s)
 			continue
 		}
 		parts[i] = singleDepExpr(d, ctx, reg)
@@ -411,8 +426,17 @@ func serviceExpr(recv string, s plan.Service) string {
 	case plan.Scoped:
 		return recv + ".get_" + sanitizeFieldName(s.Name) + "()"
 	default:
-		return recv + ".New" + sanitizeFieldName(s.Name) + "()"
+		return recv + "." + transientMethod(s) + "()"
 	}
+}
+
+// transientMethod names the method that builds transient s: New<N>, or the
+// unexported new<N> when the name depends on source position (plan.Service.Positional).
+func transientMethod(s plan.Service) string {
+	if s.Positional {
+		return "new" + sanitizeFieldName(s.Name)
+	}
+	return "New" + sanitizeFieldName(s.Name)
 }
 
 // tracksDisposal reports whether instances of s are handed to the disposer. A
@@ -444,20 +468,24 @@ func singleDepExpr(dep, recv string, reg *plan.Registry) string {
 
 // emitTransientMethods writes New<N>() for every transient, keyed or not (<N>
 // is the sanitized service name). An error-returning constructor makes the
-// method return (T, error); resolution sites bind and panic on that error.
+// method return (T, error); resolution sites bind and panic on that error. Every
+// method starts with the closed guard: New<N>() is exported, and an instance
+// built after Close would be tracked by a disposer that has already run.
 func emitTransientMethods(buf *bytes.Buffer, transients []plan.Service, recv, typeName string, reg *plan.Registry) {
 	for _, s := range transients {
-		n := sanitizeFieldName(s.Name)
+		method := transientMethod(s)
 		disp := tracksDisposal(s)
 		if s.FactoryExpr != "" {
 			// A form-B product is always tracked (tracksDisposal).
-			fmt.Fprintf(buf, "func (%s %s) New%s() %s {\n", recv, typeName, n, s.GoType)
+			fmt.Fprintf(buf, "func (%s %s) %s() %s {\n", recv, typeName, method, s.GoType)
+			emitClosedGuard(buf, recv)
 			fmt.Fprintf(buf, "\tv := (%s)(%s)\n", s.FactoryExpr, recv)
 			emitTrack(buf, recv, "v", s)
 			fmt.Fprintf(buf, "\treturn v\n")
 			fmt.Fprintf(buf, "}\n\n")
 		} else if s.CtorErr {
-			fmt.Fprintf(buf, "func (%s %s) New%s() (%s, error) {\n", recv, typeName, n, s.GoType)
+			fmt.Fprintf(buf, "func (%s %s) %s() (%s, error) {\n", recv, typeName, method, s.GoType)
+			emitClosedGuard(buf, recv)
 			args := ctorDepArgs(buf, s.Deps, recv, reg, "return nil, err")
 			if disp {
 				fmt.Fprintf(buf, "\tv, err := %s(%s)\n", s.Ctor, args)
@@ -471,7 +499,8 @@ func emitTransientMethods(buf *bytes.Buffer, transients []plan.Service, recv, ty
 			}
 			fmt.Fprintf(buf, "}\n\n")
 		} else {
-			fmt.Fprintf(buf, "func (%s %s) New%s() %s {\n", recv, typeName, n, s.GoType)
+			fmt.Fprintf(buf, "func (%s %s) %s() %s {\n", recv, typeName, method, s.GoType)
+			emitClosedGuard(buf, recv)
 			args := ctorDepArgs(buf, s.Deps, recv, reg, "panic(err)")
 			if disp {
 				fmt.Fprintf(buf, "\tv := %s(%s)\n", s.Ctor, args)
@@ -976,16 +1005,15 @@ func emitScopeClose(buf *bytes.Buffer, disposables, hasAsync bool) {
 }
 
 // emitTypedAccessors writes the typed accessor <Name>() of each singleton and
-// scoped service on recv. A singleton accessor only reads the value NewRoot
-// already built. A scoped accessor may build its instance, so it first checks
-// the closed guard like GetService does: building into a closed provider would
-// track the instance into a disposer that has already been released.
+// scoped service on recv, except positional ones (plan.Service.Positional). Each
+// first checks the closed guard like GetService does: a singleton would come
+// back already released, and a scoped instance built into a closed provider
+// would be tracked by a disposer that has already run.
 func emitTypedAccessors(buf *bytes.Buffer, singletons, scoped []plan.Service, recv, typeName string) {
-	for _, s := range singletons {
-		expr := singletonGet(recv, s)
-		fmt.Fprintf(buf, "func (%s %s) %s() %s { return %s }\n\n", recv, typeName, s.Name, s.GoType, expr)
-	}
-	for _, s := range scoped {
+	for _, s := range concatServices(singletons, scoped) {
+		if s.Positional {
+			continue
+		}
 		expr := serviceExpr(recv, s)
 		fmt.Fprintf(buf, "func (%s %s) %s() %s {\n", recv, typeName, s.Name, s.GoType)
 		emitClosedGuard(buf, recv)

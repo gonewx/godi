@@ -61,7 +61,7 @@ func TestGenerator_FormA_DetectsTrailingErrorCtor(t *testing.T) {
 	testutil.True(t, strings.Contains(consumer,
 		"v, err := depsfix.NewConsumer(r.get_FakeService())\n\tif err != nil {\n\t\tpanic(err)\n\t}"),
 		"a discovered trailing-error ctor must emit comma-err form that panics with the error")
-	testutil.True(t, strings.Contains(emittedFunc(t, code, "func NewRoot("), "root, err = nil, godi.BuildError(rec)"),
+	testutil.True(t, strings.Contains(emittedFunc(t, code, "func NewRoot("), "root, err = nil, godi.ServiceBuildError(r.failed, rec)"),
 		"a trailing-error ctor must propagate the error up from NewRoot")
 	// Negative guard: the no-error sibling must use single-assignment form, proving
 	// CtorErr is detected per-service, not emitted unconditionally.

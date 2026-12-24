@@ -10,12 +10,39 @@ godi 所有值得注意的变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 升级
+
+1. 重新生成所有容器。
+2. 把标记移出 `if` / `for` / `switch` / `select`；把由其他包的函数完成的注册移进被分析的包。
+   生成器会逐条给出位置。
+3. 名称和类型都相同的重复注册，把 `root.X()`、`root.X__2()`、`root.NewX()` 换成 `GetRequired`、
+   `GetServices` 或键控注册。
+
 ### Changed
 
+- **破坏性变更：** `if`、`for`、`switch`、`select` 里的标记会被拒绝。以前不管条件如何都会注册，
+  `if` 的两个分支会同时生效。
+- **破坏性变更：** 生成器读不到的注册会被拒绝，不再从容器里悄悄漏掉：接收 `godi.Registry` 的
+  其他包函数和接口方法、泛型方法，以及当作函数值使用的标记或泛型辅助函数。
+- **破坏性变更：** 名称和类型都相同的重复注册，不再导出 `X()`、`X__2()`、`NewX()`。以前新增一个文件
+  就可能让这类访问器返回另一个实例，而且编译不报错。
+- **破坏性变更：** singleton 的类型化访问器和 transient 的 `New<Name>()` 在 `Close` 之后会 panic
+  `ErrProviderClosed`，与其他解析调用一致。以前会返回已释放的实例，或新建一个永远不释放的实例。
+- `NewRoot()` 返回的 error 会指出是哪个 singleton 构造失败（新增辅助函数 `godi.ServiceBuildError`，
+  由生成的容器调用）。
 - `Get`、`GetRequired`、`GetServices` 与 `Provider.GetService` 的 godoc 写明：
   `Close` 之后解析会 panic `ErrProviderClosed`，不会按未命中处理。行为不变。
 - `Get` 与各 `Add*Factory` 标记的 godoc 写明：工厂必须返回非 nil 实例。nil 接口值会被
   当作未注册，typed-nil 会被当作命中。行为不变。
+
+### Fixed
+
+- 类型别名和它指代的类型是同一个服务类型。以前会被拆成两个，导致 `GetRequired` 和 `GetServices`
+  漏掉注册；用别名作 `Impl` 则会被拒绝。
+- 形态 B 工厂捕获局部变量，或使用包级的 `r`、`s` 时会被拒绝，即使包里有同名标识符。以前会绑定到
+  那个同名标识符，或绑定到容器本身。
+- 封闭泛型实现配非泛型构造函数（`Repo[User]` 配 `NewRepo()`）不再让生成器崩溃；类型参数个数不一致
+  会作为错误报告。
 
 ## [0.2.0] - 2026-11-13
 

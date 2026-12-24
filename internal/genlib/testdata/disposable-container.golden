@@ -18,6 +18,7 @@ type Root struct {
 	st_Session uint8
 	disp       *runtime.Disposer
 	guard      godi.CloseGuard
+	failed     string
 }
 
 var _ godi.Provider = (*Root)(nil)
@@ -30,7 +31,7 @@ func NewRoot() (root *Root, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			_ = r.disp.CloseAll()
-			root, err = nil, godi.BuildError(rec)
+			root, err = nil, godi.ServiceBuildError(r.failed, rec)
 		}
 	}()
 	r.get_DBConn()
@@ -48,12 +49,16 @@ func (r *Root) get_DBConn() svc.IDBConn {
 	defer func() {
 		if r.st_DBConn != 2 {
 			r.st_DBConn = 0
+			if r.failed == "" {
+				r.failed = "DBConn"
+			}
 		}
 	}()
 	v := svc.NewDBConn()
 	r.f_DBConn = v
 	r.disp.TrackAny(v)
 	r.st_DBConn = 2
+	r.failed = ""
 	return v
 }
 
@@ -78,12 +83,20 @@ func (r *Root) get_Session() svc.ISession {
 }
 
 func (r *Root) NewTempFile() svc.ITempFile {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := svc.NewTempFile()
 	r.disp.TrackAny(v)
 	return v
 }
 
-func (r *Root) DBConn() svc.IDBConn { return r.get_DBConn() }
+func (r *Root) DBConn() svc.IDBConn {
+	if r.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return r.get_DBConn()
+}
 
 func (r *Root) Session() svc.ISession {
 	if r.guard.Closed() {
@@ -294,12 +307,20 @@ func (s *scope) get_Session() svc.ISession {
 }
 
 func (s *scope) NewTempFile() svc.ITempFile {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
 	v := svc.NewTempFile()
 	s.disp.TrackAny(v)
 	return v
 }
 
-func (s *scope) DBConn() svc.IDBConn { return s.root.get_DBConn() }
+func (s *scope) DBConn() svc.IDBConn {
+	if s.guard.Closed() || s.root.guard.Closed() {
+		panic(godi.ProviderClosedError())
+	}
+	return s.root.get_DBConn()
+}
 
 func (s *scope) Session() svc.ISession {
 	if s.guard.Closed() || s.root.guard.Closed() {

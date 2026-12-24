@@ -11,14 +11,44 @@ version number.
 
 ## [Unreleased]
 
+### Upgrading
+
+1. Regenerate every container.
+2. Move markers out of `if` / `for` / `switch` / `select`, and registrations made by functions
+   of other packages into the analyzed package. The generator reports each one with its position.
+3. Where registrations share a name and a type, replace `root.X()`, `root.X__2()` and
+   `root.NewX()` with `GetRequired`, `GetServices` or keyed registrations.
+
 ### Changed
 
+- **Breaking:** a marker inside `if`, `for`, `switch` or `select` is rejected. It used to be
+  registered regardless of the condition, so both branches of an `if` took effect.
+- **Breaking:** registrations the generator cannot read are rejected instead of being left out of
+  the container: functions of other packages and interface methods taking a `godi.Registry`,
+  generic methods, and markers or generic helpers used as function values.
+- **Breaking:** registrations that share both name and type no longer get an exported `X()`,
+  `X__2()` or `NewX()`. Adding a file could make such an accessor return another instance
+  without a compile error.
+- **Breaking:** typed accessors of singletons and `New<Name>()` of transients panic with
+  `ErrProviderClosed` after `Close`, like every other resolution call. They used to return a
+  released instance, or build one that was never released.
+- The error from `NewRoot()` names the singleton whose construction failed (new helper
+  `godi.ServiceBuildError`, called by generated containers).
 - Godoc for `Get`, `GetRequired`, `GetServices` and `Provider.GetService` now
   states that resolving after `Close` panics with `ErrProviderClosed` instead of
   reporting a miss. Behavior is unchanged.
 - Godoc for `Get` and the `Add*Factory` markers now states that factories must
   return a non-nil instance: a nil interface value resolves as unregistered, and
   a typed nil resolves as a hit. Behavior is unchanged.
+
+### Fixed
+
+- A type alias and the type it denotes are one service type. They used to be split in two, so
+  `GetRequired` and `GetServices` missed registrations; an alias as `Impl` was rejected.
+- A form B factory that captures a local variable, or uses a package-level `r` or `s`, is rejected
+  even when the package has a namesake. It used to bind to that namesake or to the container.
+- A closed generic implementation with a non-generic constructor (`Repo[User]` with `NewRepo()`)
+  no longer crashes the generator; mismatched type parameters are reported as an error.
 
 ## [0.2.0] - 2026-11-13
 

@@ -261,7 +261,7 @@ The generator emits:
 
 - **`Root` struct** — holds singleton and scoped fields, a `Disposer` for lifecycle management
 - **`NewRoot() (*Root, error)`** — triggers every singleton's lazy accessor in registration order, unkeyed before keyed (a dependency is built on demand by its own accessor); a construction panic is returned as the error
-- **Typed accessor methods** — `root.Logger()`, `root.Service()` — lazy accessors that construct on first call and then return the stored field
+- **Typed accessor methods** — `root.Logger()`, `root.Service()` — lazy accessors that construct on first call and then return the stored field. They panic with `godi.ErrProviderClosed` after `Close()`, and are not generated for registrations that share both name and type (use `GetServices`, or keys)
 - **`Get[T]() (T, bool)` / `GetRequired[T]() T`** — generic methods on the container
 - **`GetService(reflect.Type) any`** — `reflect.TypeFor[T]()` switch dispatch (Tier B)
 - **`IsService` / `IsKeyedService`** — type-switch membership queries
@@ -338,7 +338,9 @@ godi.AddSingletonFactory[IService](&r, func(p godi.Provider) IService {
 
 - Registration functions are **never executed** — they exist only for the generator's static analysis
 - Form A requires a `New{Impl}` constructor in the **same package** as `Impl`
-- Form B's factory expression is inlined **verbatim** as source text into the generated container
+- Markers inside `if` / `for` / `switch` / `select` are rejected: they never run, so the condition would have no effect. Choose at run time inside a form-B factory instead
+- Registration functions in other packages (`mods.Register(&r)`), generic methods, and markers used as function values cannot be read and are rejected; write the markers in the analyzed package
+- Form B's factory expression is inlined **verbatim** as source text into the generated container; capturing a local variable is rejected
 - Keyed service keys must be **compile-time constants**
 - `godi.AnyKey` is for **querying** (GetKeyedServices) only — never for registration or single-value resolution
 - The generated `container_gen.go` should be committed to version control — `go generate ./...` is a CI drift gate

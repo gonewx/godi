@@ -327,8 +327,11 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 			regs[i].keyText = ""
 		}
 	}
+	type nameAndType struct{ raw, goTypeKey string }
 	rawNameCounts := make(map[string]int, len(regs))
+	sameTypeCounts := make(map[nameAndType]int, len(regs))
 	for i := range regs {
+		sameTypeCounts[nameAndType{rawServiceName(regs[i]), typeKey(regs[i].iType)}]++
 		raw := rawServiceName(regs[i])
 		rawNameCounts[raw]++
 		if rawNameCounts[raw] > 1 {
@@ -382,8 +385,11 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 	for _, rg := range regs {
 		s := plan.Service{
 			Name:     serviceName(rg),
-			GoType:   renderType(rg.iType, imports),
+			GoType:   imports.canonicalType(rg.iType),
 			Lifetime: rg.lifetime,
+			// Registrations sharing a name AND a type are told apart only by
+			// their position in the sources.
+			Positional: sameTypeCounts[nameAndType{rawServiceName(rg), typeKey(rg.iType)}] > 1,
 		}
 		if rg.keyed && rg.keyText != "" {
 			// AC4 (D-3): AnyKey is a query-only sentinel — reject it as a registration
@@ -513,8 +519,18 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 		// a phantom missing dependency (AC2). The New{Impl} convention keeps the
 		// constructor's type parameters aligned with the impl's, so the impl's type
 		// args instantiate the ctor signature directly (single type parameter in
-		// Story 4.1; multi/permuted parameters are deferred).
-		if typeArgs := impl.TypeArgs(); typeArgs != nil && typeArgs.Len() > 0 {
+		// Story 4.1; multi/permuted parameters are deferred). A NON-generic
+		// New{Impl} (NewRepo() *Repo[User]) is used as it is; whether its result
+		// fits the registered type is settled by typeCheckOutput.
+		genericCtor := sig.TypeParams().Len() > 0
+		if typeArgs := impl.TypeArgs(); genericCtor && typeArgs != nil && typeArgs.Len() > 0 {
+			if sig.TypeParams().Len() != typeArgs.Len() {
+				genErrs = append(genErrs, fmt.Sprintf(
+					"form-A service %q: constructor New%s has %d type parameter(s) but %s has %d type "+
+						"argument(s); make them match, or register it with form B",
+					s.Name, implName, sig.TypeParams().Len(), shortTypeName(rg.implType), typeArgs.Len()))
+				continue
+			}
 			if typeArgs.Len() > 1 {
 				fmt.Fprintf(os.Stderr, "godi-gen: warning: form-A service %q has %d type arguments — "+
 					"multi-type-parameter closed generics are deferred; skipping ctor "+
@@ -556,7 +572,7 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 		} else {
 			s.Ctor = "New" + implName
 		}
-		if typeArgs := impl.TypeArgs(); typeArgs != nil && typeArgs.Len() > 0 {
+		if typeArgs := impl.TypeArgs(); genericCtor && typeArgs != nil && typeArgs.Len() > 0 {
 			args := make([]string, typeArgs.Len())
 			for i := range args {
 				args[i] = renderType(typeArgs.At(i), imports)
@@ -599,7 +615,35 @@ func collectRegistrations(pkg *packages.Package) ([]registration, []string) {
 		if isGeneratedSyntax(pkg.Fset, file) {
 			continue
 		}
+		errs = append(errs, unreadableReferences(pkg, file)...)
+
+		// stack holds the ancestors of the visited node. add records the
+		// registrations a call denotes, unless the call sits under control flow:
+		// markers are never executed, so a condition or loop around one has no
+		// effect, and the container would differ from what the source reads as.
+		var stack []ast.Node
+		add := func(call *ast.CallExpr, regs []registration) {
+			if len(regs) == 0 {
+				return
+			}
+			for _, a := range stack {
+				if kind := controlFlowKind(a); kind != "" {
+					errs = append(errs, markerError(pkg, call, fmt.Sprintf(
+						"%s(...) is inside a %s statement; markers are read statically and never "+
+							"executed, so control flow around them has no effect — move the marker out of it, "+
+							"or choose the implementation at run time inside a form-B factory",
+						calleeName(call), kind)).Error())
+					return
+				}
+			}
+			out = append(out, regs...)
+		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			stack = append(stack, n)
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -637,10 +681,11 @@ func collectRegistrations(pkg *packages.Package) ([]registration, []string) {
 				if !isDSLName(fn.Name()) {
 					return true
 				}
-				var err error
-				if out, err = appendGodiMarker(out, pkg, ident, fn, call); err != nil {
+				regs, err := appendGodiMarker(nil, pkg, ident, fn, call)
+				if err != nil {
 					errs = append(errs, err.Error())
 				}
+				add(call, regs)
 				return true
 			}
 
@@ -656,7 +701,7 @@ func collectRegistrations(pkg *packages.Package) ([]registration, []string) {
 				return true
 			}
 			if handled {
-				out = append(out, regs...)
+				add(call, regs)
 				return true
 			}
 			warnUnrecognized(pkg, call, suspected, fmt.Sprintf(
@@ -664,6 +709,14 @@ func collectRegistrations(pkg *packages.Package) ([]registration, []string) {
 				godiPkgPath))
 			return true
 		})
+	}
+
+	// An implementation named through an alias is the type it denotes, so its
+	// constructor is looked up under the real name.
+	for i := range out {
+		if out[i].implType != nil {
+			out[i].implType = unalias(out[i].implType)
+		}
 	}
 
 	sort.Slice(out, func(i, j int) bool {
@@ -680,6 +733,125 @@ func collectRegistrations(pkg *packages.Package) ([]registration, []string) {
 		return out[i].seq < out[j].seq
 	})
 	return out, errs
+}
+
+// controlFlowKind names the control-flow statement n is, or returns "".
+func controlFlowKind(n ast.Node) string {
+	switch n.(type) {
+	case *ast.IfStmt:
+		return "if"
+	case *ast.ForStmt, *ast.RangeStmt:
+		return "for"
+	case *ast.SwitchStmt, *ast.TypeSwitchStmt:
+		return "switch"
+	case *ast.SelectStmt:
+		return "select"
+	}
+	return ""
+}
+
+// unreadableReferences reports, as positioned error texts, every reference in
+// file to a function that registers services the marker walk cannot see:
+//
+//   - a function without a body in this package (declared in another package, or
+//     an interface method) that takes a godi.Registry;
+//   - a godi marker used as a value instead of being called;
+//   - a generic method, or a generic function used as a value, whose markers
+//     mention its type parameters — only direct calls of package-level helpers
+//     are reduced (readPerServiceHelper).
+//
+// Leaving them out would emit a container silently missing services (NFR2).
+// Functions and methods of this package with concrete markers need no check:
+// the walk reads their bodies however they are called.
+func unreadableReferences(pkg *packages.Package, file *ast.File) []string {
+	callees := make(map[*ast.Ident]struct{})
+	ast.Inspect(file, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id := markerCallee(call); id != nil {
+				callees[id] = struct{}{}
+			}
+		}
+		return true
+	})
+
+	var errs []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		fn, ok := pkg.TypesInfo.Uses[id].(*types.Func)
+		if !ok || fn.Pkg() == nil {
+			return true
+		}
+		_, called := callees[id]
+		reject := func(reason string) {
+			errs = append(errs, fmt.Sprintf("%s: %s", pkg.Fset.Position(id.Pos()), reason))
+		}
+		if fn.Pkg().Path() == godiPkgPath {
+			if isDSLName(fn.Name()) && !called {
+				reject(fmt.Sprintf("godi.%s is used as a function value; the generator only reads "+
+					"direct calls — call the marker once per service", fn.Name()))
+			}
+			return true
+		}
+		fn = fn.Origin()
+		sig := fn.Signature()
+		decl := findFuncDecl(pkg, fn)
+		if decl == nil {
+			if takesRegistry(sig) {
+				reject(fmt.Sprintf("%s takes a godi.Registry but its body is not in this package, so its "+
+					"registrations cannot be read; write the godi.Add… markers in package %s",
+					fn.FullName(), pkg.Name))
+			}
+			return true
+		}
+		if helperCall := called && sig.Recv() == nil; !helperCall && hasTemplateMarker(pkg, decl) {
+			reject(fmt.Sprintf("%s registers services through its type parameters, which is only supported "+
+				"for a direct call of a package-level function; turn it into one, or register the "+
+				"services with explicit godi.Add… markers", fn.Name()))
+		}
+		return true
+	})
+	return errs
+}
+
+// takesRegistry reports whether a parameter of sig is a godi.Registry, a
+// pointer to one, or a slice of either (a variadic parameter).
+func takesRegistry(sig *types.Signature) bool {
+	for i := range sig.Params().Len() {
+		t := types.Unalias(sig.Params().At(i).Type())
+		if s, ok := t.(*types.Slice); ok {
+			t = types.Unalias(s.Elem())
+		}
+		if p, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(p.Elem())
+		}
+		if named, ok := t.(*types.Named); ok && named.Obj().Name() == "Registry" &&
+			named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == godiPkgPath {
+			return true
+		}
+	}
+	return false
+}
+
+// hasTemplateMarker reports whether decl's body calls a godi marker whose type
+// arguments mention a type parameter.
+func hasTemplateMarker(pkg *packages.Package, decl *ast.FuncDecl) bool {
+	found := false
+	ast.Inspect(decl, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return !found
+		}
+		fn, ok := pkg.TypesInfo.Uses[id].(*types.Func)
+		if ok && fn.Pkg() != nil && fn.Pkg().Path() == godiPkgPath && isDSLName(fn.Name()) &&
+			typeArgsHaveParam(pkg.TypesInfo.Instances[id].TypeArgs) {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // markerError formats a collection error as "file:line:col: reason".
@@ -1052,7 +1224,7 @@ func helperBodyMarkers(pkg *packages.Package, decl *ast.FuncDecl) (markers []hel
 // shapes: a bare type parameter (T), a generic named type whose arguments mention
 // the parameters (IFoo[T]), and pointer/slice wrappers; nested generics recurse.
 func substituteTypeParams(t types.Type, tparams *types.TypeParamList, targs *types.TypeList) (types.Type, error) {
-	switch ty := t.(type) {
+	switch ty := types.Unalias(t).(type) {
 	case *types.TypeParam:
 		for i := 0; i < tparams.Len(); i++ {
 			if tparams.At(i).Obj() == ty.Obj() {
@@ -1127,7 +1299,7 @@ func typeArgsHaveParam(ta *types.TypeList) bool {
 // behind "the generator only processes registrations whose type arguments are
 // fully concrete" — skipping un-instantiated helper template markers (AC1).
 func hasTypeParam(t types.Type) bool {
-	switch ty := t.(type) {
+	switch ty := types.Unalias(t).(type) {
 	case *types.TypeParam:
 		return true
 	case *types.Named:
@@ -1334,11 +1506,11 @@ func constructorDeps(sig *types.Signature, depIndex map[string]string, imports *
 	}
 	deps := make([]string, 0, params.Len())
 	for i := 0; i < params.Len(); i++ {
-		pt := params.At(i).Type()
+		pt := unalias(params.At(i).Type())
 		if sliceType, ok := pt.(*types.Slice); ok {
 			elemType := sliceType.Elem()
 			if _, ok := depIndex[typeKey(elemType)]; ok {
-				goType := renderType(elemType, imports)
+				goType := imports.canonicalType(elemType)
 				deps = append(deps, "[]"+goType)
 				continue
 			}
@@ -1390,7 +1562,7 @@ func hasTrailingError(sig *types.Signature) bool {
 // isErrorType reports whether t is the universe `error` interface (a named type
 // whose object lives in no package — the universe scope).
 func isErrorType(t types.Type) bool {
-	named, ok := t.(*types.Named)
+	named, ok := types.Unalias(t).(*types.Named)
 	if !ok {
 		return false
 	}
@@ -1469,9 +1641,54 @@ func renderType(t types.Type, imports *importSet) string {
 
 // typeKey is a fully-package-path-qualified rendering used only as a map key for
 // dependency matching: identical types render to one string, so a constructor
-// parameter type matches the service type that produced it.
+// parameter type matches the service type that produced it. Aliases are resolved:
+// an alias and the type it denotes are identical types.
 func typeKey(t types.Type) string {
-	return types.TypeString(t, func(p *types.Package) string { return p.Path() })
+	return types.TypeString(unalias(t), func(p *types.Package) string { return p.Path() })
+}
+
+// unalias resolves aliases in t at every level a service type is commonly built
+// from: the type itself, type arguments, and pointer, slice, array, map, channel
+// and function components. Struct and interface literals are left alone.
+func unalias(t types.Type) types.Type {
+	switch ty := types.Unalias(t).(type) {
+	case *types.Named:
+		targs := ty.TypeArgs()
+		if targs.Len() == 0 {
+			return ty
+		}
+		args := make([]types.Type, targs.Len())
+		for i := range args {
+			args[i] = unalias(targs.At(i))
+		}
+		inst, err := types.Instantiate(nil, ty.Origin(), args, false)
+		if err != nil {
+			return ty
+		}
+		return inst
+	case *types.Pointer:
+		return types.NewPointer(unalias(ty.Elem()))
+	case *types.Slice:
+		return types.NewSlice(unalias(ty.Elem()))
+	case *types.Array:
+		return types.NewArray(unalias(ty.Elem()), ty.Len())
+	case *types.Map:
+		return types.NewMap(unalias(ty.Key()), unalias(ty.Elem()))
+	case *types.Chan:
+		return types.NewChan(ty.Dir(), unalias(ty.Elem()))
+	case *types.Signature:
+		tuple := func(in *types.Tuple) *types.Tuple {
+			vars := make([]*types.Var, in.Len())
+			for i := range vars {
+				v := in.At(i)
+				vars[i] = types.NewVar(v.Pos(), v.Pkg(), v.Name(), unalias(v.Type()))
+			}
+			return types.NewTuple(vars...)
+		}
+		return types.NewSignatureType(nil, nil, nil, tuple(ty.Params()), tuple(ty.Results()), ty.Variadic())
+	default:
+		return ty
+	}
 }
 
 // shortTypeName is the short declared name of a named type, else its string
@@ -1548,6 +1765,10 @@ func rewriteFactoryExpr(pkg *packages.Package, expr ast.Expr, tparams *types.Typ
 		return true
 	})
 
+	if err := checkFactoryScope(pkg, expr, samePkg); err != nil {
+		return "", err
+	}
+
 	var edits []textEdit
 	var editErr error
 	ast.Inspect(expr, func(n ast.Node) bool {
@@ -1619,6 +1840,54 @@ func rewriteFactoryExpr(pkg *packages.Package, expr ast.Expr, tparams *types.Typ
 		out = append(out[:lo], append([]byte(e.text), out[hi:]...)...)
 	}
 	return string(out), nil
+}
+
+// checkFactoryScope rejects a factory expression whose names would mean
+// something else once it is inlined into a container method:
+//
+//   - a local variable, parameter, constant, function or type of the
+//     registration function, which does not exist there — a package-level
+//     namesake would silently take its place;
+//   - a package-level identifier named like the method's receiver, r on Root and
+//     s on a scope, which hides it. Emitting into another package (samePkg=false)
+//     qualifies the identifier, so nothing is hidden there.
+func checkFactoryScope(pkg *packages.Package, expr ast.Expr, samePkg bool) error {
+	var err error
+	ast.Inspect(expr, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok || err != nil {
+			return err == nil
+		}
+		obj := pkg.TypesInfo.Uses[id]
+		// Fields and methods have no parent scope; type parameters are closed, or
+		// reported, by rewriteFactoryExpr; package names are remapped there.
+		if obj == nil || obj.Pkg() != pkg.Types || obj.Parent() == nil {
+			return true
+		}
+		if _, isPkg := obj.(*types.PkgName); isPkg {
+			return true
+		}
+		if tn, isType := obj.(*types.TypeName); isType {
+			if _, isParam := tn.Type().(*types.TypeParam); isParam {
+				return true
+			}
+		}
+		pos := pkg.Fset.Position(id.Pos())
+		if obj.Parent() == pkg.Types.Scope() {
+			if samePkg && (id.Name == "r" || id.Name == "s") {
+				err = fmt.Errorf("%s: the factory refers to the package-level identifier %s, which the "+
+					"receiver of the generated method hides; rename it", pos, id.Name)
+			}
+			return true
+		}
+		if obj.Pos() < expr.Pos() || obj.Pos() >= expr.End() {
+			err = fmt.Errorf("%s: the factory captures %s, which is local to the registration function; the "+
+				"factory is copied into the container as source text, so it can only use package-level "+
+				"identifiers", pos, id.Name)
+		}
+		return true
+	})
+	return err
 }
 
 // exprSourceSpan returns the original source bytes of expr's span, read from
@@ -1717,6 +1986,7 @@ type importSet struct {
 	aliases   map[string]string // package path → emitted identifier
 	taken     map[string]string // emitted identifier → package path (or "" for reserved)
 	order     []importEntry
+	typeNames map[string]string // typeKey → rendering used for that type
 }
 
 type importEntry struct {
@@ -1730,6 +2000,7 @@ func newImportSet(localPath string) *importSet {
 		localPath: localPath,
 		aliases:   make(map[string]string),
 		taken:     make(map[string]string),
+		typeNames: make(map[string]string),
 	}
 	// Seed each name genlib's own imports may bind with the path that
 	// legitimately owns it: that exact path keeps its name (a factory body's
@@ -1782,7 +2053,19 @@ func (s *importSet) aliasOf(p *types.Package) string {
 	return alias
 }
 
-func (s *importSet) addPackage(p *types.Package) { _ = s.aliasOf(p) }
+// canonicalType renders t like renderType, but identically for identical types:
+// the first spelling seen wins. genlib groups registrations by this text, so an
+// alias must not yield a second one. The spelling is kept rather than resolved
+// because an alias may denote a type the emitted file cannot name.
+func (s *importSet) canonicalType(t types.Type) string {
+	key := typeKey(t)
+	name, ok := s.typeNames[key]
+	if !ok {
+		name = renderType(t, s)
+		s.typeNames[key] = name
+	}
+	return name
+}
 
 // list renders the entries for plan.Registry.Imports: a plain path when the
 // package's declared name needs no rename, "alias path" (space-separated) when

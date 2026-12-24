@@ -53,8 +53,8 @@ func TestGenerate_SingletonCycleThroughFactoriesIsBuildError(t *testing.T) {
 	getA := methodBody(t, code, "func (r *Root) get_A() svc.IA {")
 	testutil.True(t, strings.Contains(getA, `panic(godi.CircularDependencyError("A"))`),
 		"get_A must panic with CircularDependencyError while A is being constructed:\n"+getA)
-	testutil.True(t, strings.Contains(recoverBranch(t, code), "godi.BuildError(rec)"),
-		"NewRoot must return godi.BuildError(rec) for a construction panic")
+	testutil.True(t, strings.Contains(recoverBranch(t, code), "godi.ServiceBuildError(r.failed, rec)"),
+		"NewRoot must return godi.ServiceBuildError(r.failed, rec) for a construction panic")
 }
 
 // TestGenerate_NewRootReleasesTrackedDisposablesOnFailure: when construction
@@ -84,6 +84,6 @@ func TestGenerate_NewRootReleasesTrackedDisposablesOnFailure(t *testing.T) {
 	branch := recoverBranch(t, string(src))
 	testutil.True(t, strings.Contains(branch, "_ = r.disp.CloseAll()"),
 		"NewRoot's recover branch must release tracked disposables:\n"+branch)
-	testutil.True(t, strings.Contains(branch, "root, err = nil, godi.BuildError(rec)"),
+	testutil.True(t, strings.Contains(branch, "root, err = nil, godi.ServiceBuildError(r.failed, rec)"),
 		"NewRoot's recover branch must return nil root and the build error:\n"+branch)
 }
