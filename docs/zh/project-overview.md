@@ -23,10 +23,10 @@ godi 的核心价值主张有三点：
 
 | 组件 | 版本 | 说明 |
 | --- | --- | --- |
-| Go | 1.27（工具链锁定 go 1.27.0） | 启用方法级类型参数（AD-5），支撑 `provider.Get[T]()` 泛型方法 API |
-| golang.org/x/tools | v0.49.0 | 唯一外部依赖，提供 `go/packages`，供 generator 静态分析（NFR6） |
-| golang.org/x/mod | v0.39.0 | x/tools 的间接依赖 |
-| golang.org/x/sync | v0.22.0 | x/tools 的间接依赖 |
+| Go | 1.27（`mise.toml` 锁定 1.27，取最新补丁版） | 启用方法级类型参数（AD-5），支撑 `provider.Get[T]()` 泛型方法 API |
+| golang.org/x/tools | v0.52.0 | 唯一外部依赖，提供 `go/packages`，供 generator 静态分析（NFR6） |
+| golang.org/x/mod | v0.42.0 | x/tools 的间接依赖 |
+| golang.org/x/sync | v0.24.0 | x/tools 的间接依赖 |
 | .NET DI（移植基线） | 10 / v10.0.9 | 行为契约与验收口径的蓝本 |
 | mise | — | 项目级工具链锁定（`mise.toml`） |
 
@@ -80,7 +80,7 @@ graph TD
 
 DSL 提供两种注册形态，交叉三种生命周期与无键/键控：
 
-- **形态 A**（`Add{Lifetime}`）：按 `New{Impl}` 严格命名约定发现构造器，直接装配
+- **形态 A**（`Add{Lifetime}`）：按 `New{Impl}` 严格命名约定发现构造器（生成到同一个包时也接受未导出的 `newImpl`），直接装配
   （AD-8，主路径）。
 - **形态 B**（`Add{Lifetime}Factory`）：显式传入 `func(Provider) I` 工厂，是没有
   `New{Impl}` 构造器时的逃生舱（AD-8）。Go 不支持泛型函数重载，故形态 B 不能与形态
@@ -99,7 +99,7 @@ DSL 提供两种注册形态，交叉三种生命周期与无键/键控：
 
 | 方法 | 语义 |
 | --- | --- |
-| `GetService(t reflect.Type) any` | 未命中返 `nil`，从不 panic |
+| `GetService(t reflect.Type) any` | 未命中返 `nil`；`Close` 之后 panic `ErrProviderClosed`，其他解析方法和 `CreateScope` 同样如此 |
 | `IsService(t reflect.Type) bool` | 是否可解析（纯查询） |
 | `IsKeyedService(t reflect.Type, key any) bool` | 键控可解析查询；`nil` 键等价 `IsService`；`AnyKey` 返 `false` 不 panic |
 | `GetKeyedService(t reflect.Type, key any) any` | 未命中返 `nil`；`nil` 键路由无键；`AnyKey` panic |

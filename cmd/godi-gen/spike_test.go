@@ -37,6 +37,7 @@ const spikeFixtureDir = "testdata/spike"
 // godi.AddSingleton[ILogger, Logger] generic call from go/types, in
 // declaration order: ILogger (interface), Logger (implementation).
 func TestADSpike_ReadsTypeArgumentsStatically(t *testing.T) {
+	t.Parallel()
 	pkg := loadSpikeFixture(t)
 
 	var found bool
@@ -62,6 +63,7 @@ func TestADSpike_ReadsTypeArgumentsStatically(t *testing.T) {
 // panic is positive, executable evidence that packages.Load only parsed and
 // type-checked the DSL marker — it never invoked it.
 func TestADSpike_DoesNotExecuteUserCode(t *testing.T) {
+	t.Parallel()
 	pkg := loadSpikeFixture(t) // would panic via the fixture tripwire if executed
 	testutil.NotNil(t, pkg.TypesInfo)
 }
@@ -72,6 +74,7 @@ func TestADSpike_DoesNotExecuteUserCode(t *testing.T) {
 // COMPILABLE: gofmt-legal (format.Source) and type-checkable (re-parse +
 // types.Config.Check). Never `go build` a loose file — it has no go.mod.
 func TestADSpike_EmitsCompilableContainer(t *testing.T) {
+	t.Parallel()
 	pkg := loadSpikeFixture(t)
 	args := addSingletonTypeArgs(t, pkg)
 

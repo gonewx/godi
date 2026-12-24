@@ -79,7 +79,7 @@ type Provider interface {
 // service is resolved — or a child scope is created — AFTER Close. It is a package
 // var, not a freshly built error, so a recovering caller can match it with
 // errors.Is(v, godi.ErrProviderClosed) regardless of which provider raised it.
-var ErrProviderClosed = errors.New("godi: provider is closed (resolve-after-dispose, AD-16)")
+var ErrProviderClosed = errors.New("godi: provider is closed; nothing can be resolved from it any more")
 
 // ProviderClosedError returns the ErrProviderClosed sentinel that a provider (root
 // or scope) panics with when a service is resolved — or a child scope is created —

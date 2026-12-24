@@ -19,8 +19,6 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-const inplaceDir = "testdata/inplaceconsumer"
-
 // runtimeFileSeq makes runtimeFileName unique within one test process; the pid
 // makes it unique across processes, so concurrent runs never remove each
 // other's files.
@@ -61,7 +59,7 @@ func UseFoo() IFoo { return MustRoot().Foo() }
 
 // generateInPlace runs the generator in the in-place layout (-out inside the
 // registration directory) and, on success, writes the container to out.
-func generateInPlace(t *testing.T, out string) []byte {
+func generateInPlace(t *testing.T, inplaceDir, out string) []byte {
 	t.Helper()
 	src, err := generate(inplaceDir, "inplaceconsumer", out, develVersion)
 	if err != nil {
@@ -74,8 +72,10 @@ func generateInPlace(t *testing.T, out string) []byte {
 // Row 1: a valid previous container plus a same-package consumer regenerates
 // to byte-identical output.
 func TestInPlace_ValidContainerWithConsumer(t *testing.T) {
+	t.Parallel()
+	inplaceDir := fixtureCopy(t, "inplaceconsumer")
 	out := runtimeFileName(inplaceDir, "container_gen")
-	first := generateInPlace(t, out)
+	first := generateInPlace(t, inplaceDir, out)
 	writeRuntimeFile(t, runtimeFileName(inplaceDir, "app"), consumerSrc)
 
 	again, err := generate(inplaceDir, "inplaceconsumer", out, develVersion)
@@ -90,6 +90,8 @@ func TestInPlace_ValidContainerWithConsumer(t *testing.T) {
 // Row 3: a stale previous container (it calls NewFoo() although NewFoo now
 // takes an ILog) plus a same-package consumer regenerates with the new call.
 func TestInPlace_StaleContainerWithConsumer(t *testing.T) {
+	t.Parallel()
+	inplaceDir := fixtureCopy(t, "inplaceconsumer")
 	staleSrc, err := os.ReadFile(filepath.Join("testdata", "staleoutput", "container_gen.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -98,13 +100,17 @@ func TestInPlace_StaleContainerWithConsumer(t *testing.T) {
 	if !strings.Contains(stale, "NewFoo()") {
 		t.Fatal("precondition: the stale container must call NewFoo()")
 	}
-	absDir, err := filepath.Abs(inplaceDir)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relDir, err := filepath.Rel(cwd, inplaceDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Error positions are classified by absolute path whether srcDir is given
 	// relative or absolute.
-	for _, dir := range []string{inplaceDir, absDir} {
+	for _, dir := range []string{relDir, inplaceDir} {
 		t.Run(dir, func(t *testing.T) {
 			out := runtimeFileName(inplaceDir, "container_gen")
 			writeRuntimeFile(t, out, stale)
@@ -139,6 +145,8 @@ func registerBroken() {
 // first load's, not the stubbed retry's (whose undefined: Root errors in the
 // consumer are an artifact of the stub).
 func TestInPlace_RegistrationTypeErrorIsReported(t *testing.T) {
+	t.Parallel()
+	inplaceDir := fixtureCopy(t, "inplaceconsumer")
 	cases := []struct {
 		name      string
 		container bool
@@ -150,7 +158,7 @@ func TestInPlace_RegistrationTypeErrorIsReported(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.container {
-				generateInPlace(t, runtimeFileName(inplaceDir, "container_gen"))
+				generateInPlace(t, inplaceDir, runtimeFileName(inplaceDir, "container_gen"))
 			}
 			if tc.consumer {
 				writeRuntimeFile(t, runtimeFileName(inplaceDir, "app"), consumerSrc)
@@ -183,6 +191,8 @@ func TestInPlace_RegistrationTypeErrorIsReported(t *testing.T) {
 // Row 6: a consumer that calls a typed accessor the regenerated container no
 // longer has is rejected by the output type-check gate, not by the load.
 func TestInPlace_ConsumerOfDroppedAccessorFailsTypeCheck(t *testing.T) {
+	t.Parallel()
+	inplaceDir := fixtureCopy(t, "inplaceconsumer")
 	extra := runtimeFileName(inplaceDir, "extra")
 	writeRuntimeFile(t, extra, `package inplaceconsumer
 
@@ -194,7 +204,7 @@ func registerBar() {
 }
 `)
 	out := runtimeFileName(inplaceDir, "container_gen")
-	first := generateInPlace(t, out)
+	first := generateInPlace(t, inplaceDir, out)
 	if !bytes.Contains(first, []byte("func (r *Root) Bar() IBar")) {
 		t.Fatalf("precondition: the previous container must have a Bar accessor, got:\n%s", first)
 	}
@@ -220,8 +230,10 @@ func UseBar() IBar { return MustRoot().Bar() }
 // Row 7: a form-B factory that mentions *Root resolves against the previous
 // container while loading and regenerates successfully.
 func TestInPlace_FactoryMentioningRoot(t *testing.T) {
+	t.Parallel()
+	inplaceDir := fixtureCopy(t, "inplaceconsumer")
 	out := runtimeFileName(inplaceDir, "container_gen")
-	generateInPlace(t, out)
+	generateInPlace(t, inplaceDir, out)
 	writeRuntimeFile(t, runtimeFileName(inplaceDir, "factory"), `package inplaceconsumer
 
 import "github.com/gonewx/godi"
@@ -247,6 +259,8 @@ func registerBarFactory() {
 // Row 8: a consumer without any container cannot load (as on the branch
 // base); the error must point at the consumer file.
 func TestInPlace_ConsumerWithoutContainerReportsConsumer(t *testing.T) {
+	t.Parallel()
+	inplaceDir := fixtureCopy(t, "inplaceconsumer")
 	app := runtimeFileName(inplaceDir, "app")
 	writeRuntimeFile(t, app, consumerSrc)
 
@@ -266,6 +280,8 @@ func TestInPlace_ConsumerWithoutContainerReportsConsumer(t *testing.T) {
 // own product, not registration input: markers inside a generated file are
 // never collected.
 func TestInPlace_MarkersInGeneratedFilesAreIgnored(t *testing.T) {
+	t.Parallel()
+	inplaceDir := fixtureCopy(t, "inplaceconsumer")
 	writeRuntimeFile(t, runtimeFileName(inplaceDir, "zz_gen"), generatedHeader+`
 package inplaceconsumer
 
@@ -288,6 +304,7 @@ func registerGeneratedBar() {
 // -out into another existing directory (cross-package emission) type-checks
 // the container as a file of that directory's package.
 func TestGenerate_OutIntoAnotherPackage(t *testing.T) {
+	t.Parallel()
 	out := filepath.Join("testdata", "crosspkgout", "container_gen.go")
 	src, err := generate(filepath.Join("testdata", "deps"), "crosspkgout", out, develVersion)
 	if err != nil {
@@ -301,8 +318,9 @@ func TestGenerate_OutIntoAnotherPackage(t *testing.T) {
 // A cross-package -out container that does not compile is rejected with zero
 // bytes, as in the other layouts.
 func TestGenerate_OutIntoAnotherPackageRejectsUncompilable(t *testing.T) {
+	t.Parallel()
 	out := filepath.Join("testdata", "crosspkgout", "container_gen.go")
-	src, err := generate(filepath.Join("testdata", "tcnotimpl"), "crosspkgout", out, develVersion)
+	src, err := generate(filepath.Join("testdata", "tcconcreteparam"), "crosspkgout", out, develVersion)
 	if err == nil {
 		t.Fatal("want type-check error, got nil")
 	}
@@ -317,6 +335,7 @@ func TestGenerate_OutIntoAnotherPackageRejectsUncompilable(t *testing.T) {
 // F-3: an -out whose directory does not exist is reported as such before any
 // type-checking, not as a type error.
 func TestGenerate_OutDirectoryMissing(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join("testdata", "no-such-output-dir")
 	src, err := generate(filepath.Join("testdata", "deps"), "depsfix", filepath.Join(missing, "container_gen.go"), develVersion)
 	if err == nil {
@@ -338,6 +357,7 @@ func TestGenerate_OutDirectoryMissing(t *testing.T) {
 // and parse errors carry absolute paths, go list errors may carry paths
 // relative to the package directory, and some errors carry no position.
 func TestLoadErrorFile(t *testing.T) {
+	t.Parallel()
 	abs := filepath.Join(string(filepath.Separator)+"src", "pkg")
 	file := filepath.Join(abs, "container_gen.go")
 	for _, tc := range []struct {

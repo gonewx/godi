@@ -3,12 +3,12 @@
 ## Prerequisites
 
 The Go toolchain is pinned project-wide by [mise](https://mise.jdx.dev) via
-`mise.toml` (`go = "1.27.0"`). With mise activated in your shell, `go` resolves
+`mise.toml` (`go = "1.27"`). With mise activated in your shell, `go` resolves
 to the pinned version automatically:
 
 ```bash
-mise install          # install the pinned Go toolchain (go 1.27.0)
-go version            # → go1.27.0
+mise install          # install the pinned Go toolchain (latest go 1.27.x)
+go version            # → go1.27.x
 ```
 
 `mise.toml` also sets `GOWORK=off` (godi builds as a standalone module, so a
@@ -22,9 +22,9 @@ minimal. The only external module dependency is `golang.org/x/tools`, used by th
 generator for static analysis.
 
 > Go 1.27 unlocks method-level type parameters (AD-5). Go 1.27 GA shipped on
-> 2026-08-19; the pin is the stable `1.27.0` release. When moving to a newer
-> **minor**, raise `mise.toml` **and** the `go` directive in `go.mod` together;
-> 1.27.x patch bumps usually touch `mise.toml` alone.
+> 2026-08-19; the pin `1.27` takes the latest patch release. When moving to a newer
+> **minor**, raise `mise.toml` **and** the `go` directive in `go.mod` together, and
+> `golang.org/x/tools` with them: the generator reads the toolchain's export data.
 
 ## Common Commands
 
@@ -36,6 +36,7 @@ generator for static analysis.
 | `make golden` | Regenerate generator emission goldens (`-update-golden`) |
 | `make cover` | HTML coverage report (`coverage.html`) |
 | `make vet` | `go vet ./...` |
+| `make lint` | golangci-lint with its default linters (`.golangci.yml`) |
 | `make fmt` | Format all Go sources |
 | `make tidy` | Tidy the module graph |
 | `make build` | `go build ./...` |
@@ -86,10 +87,10 @@ exactly what CI runs.
 `.github/workflows/test.yml` runs on push to `main` and on every pull request:
 
 1. `jdx/mise-action` provisions the toolchain and environment from `mise.toml`
-   (Go, `gh`, `GOWORK=off`).
+   (Go, golangci-lint, `gh`, `GOWORK=off`).
 2. `make fmt-check` — `gofmt -l` over the main module's package dirs; unclean
    sources fail the build.
-3. `make vet`
+3. `make vet`, `make lint`
 4. `make build`
 5. `make generate-check` — runs `go generate ./...` and fails on drift
    (committed generated code out of date) or on a bad-graph registration (which

@@ -1,11 +1,12 @@
 # godi build, test and release targets.
 #
-# The toolchain (Go, gh) and the environment (GOWORK=off) are pinned
+# The toolchain (Go, golangci-lint, gh) and the environment (GOWORK=off) are pinned
 # project-wide by mise (mise.toml). Run targets as `mise exec -- make <target>`,
 # or as plain `make <target>` in a shell with mise activated. CI runs exactly
 # these targets; there are no other scripts.
 
 GO          ?= go
+GOLANGCI_LINT ?= golangci-lint
 PKGS        ?= ./...
 REMOTE      ?= origin
 MAIN_BRANCH ?= main
@@ -88,6 +89,10 @@ cover: test ## Produce an HTML coverage report (coverage.html).
 vet: ## Run go vet.
 	$(GO) vet $(PKGS)
 
+.PHONY: lint
+lint: ## Run golangci-lint (.golangci.yml).
+	$(GOLANGCI_LINT) run $(PKGS)
+
 .PHONY: fmt
 fmt: ## Format all Go sources.
 	$(GO) fmt $(PKGS)
@@ -134,7 +139,7 @@ changelog-check: ## Fail when the two changelog files do not list the same versi
 	echo "changelogs list the same versions"
 
 .PHONY: ci
-ci: fmt-check vet build generate-check changelog-check test ## Everything CI runs, in CI order.
+ci: fmt-check vet lint build generate-check changelog-check test ## Everything CI runs, in CI order.
 
 .PHONY: check
 check: ci ## Alias of ci.

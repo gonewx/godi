@@ -16,6 +16,7 @@ import (
 // The package must document that the AD-7 path has no feasibility blocker and
 // archive the key API facts for Story 1.4 to reuse.
 func TestSpikeConclusion_IsArchived(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("doc.go")
 	testutil.NoError(t, err)
 	doc := string(raw)

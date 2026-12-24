@@ -42,6 +42,10 @@ type Service struct {
 	// of that dependency (its accessor, or New<Dep>() for a transient) in the
 	// constructor call (Story 2.1).
 	Deps []string
+	// Variadic records that the constructor's last parameter is variadic and the
+	// last entry of Deps, a "[]"-dependency, supplies its elements. A variadic
+	// parameter whose element type has no registration has no entry in Deps.
+	Variadic bool
 	// CtorErr records whether the constructor has a trailing error return. It is
 	// an EMIT INPUT (AD-7): the static analyzer (cmd/godi-gen, Task 3) derives it
 	// from the constructor's *types.Signature, and genlib uses it to switch
@@ -80,6 +84,12 @@ type Service struct {
 	// format.Node and emits it as a case expression in the keyed switch.
 	Key string
 }
+
+// EmptyList is the Deps entry of a collection parameter whose element type has
+// no registration and may legitimately have none: it is emitted as a nil slice
+// and is no dependency. It cannot be mistaken for a service, because nil is not
+// usable as a type name in the generator's input.
+const EmptyList = "nil"
 
 // Registry accumulates Service registrations and exposes them for
 // validation and code generation.

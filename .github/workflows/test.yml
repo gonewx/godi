@@ -30,6 +30,9 @@ jobs:
       - name: Vet
         run: make vet
 
+      - name: Lint (golangci-lint)
+        run: make lint
+
       - name: Build
         run: make build
 

@@ -75,7 +75,7 @@ godi/                              # 模块根 = 根包 godi（import 路径无 
 │       └── doc.go
 │
 ├── Makefile                       # 全部构建/测试/ci/发布命令（没有独立脚本）
-├── mise.toml                      # 工具链与环境：go 1.27.0、gh、GOWORK=off
+├── mise.toml                      # 工具链与环境：go 1.27、golangci-lint、gh、GOWORK=off
 ├── go.mod / go.sum                # 模块 github.com/gonewx/godi，go 1.27
 ├── TESTING.md                     # 测试框架结构与运行指南
 ├── CHANGELOG.md                   # 各版本的变更（中文镜像：CHANGELOG.zh-CN.md）

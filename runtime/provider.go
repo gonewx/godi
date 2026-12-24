@@ -96,6 +96,8 @@ type root struct {
 	// services (nil/AnyKey excluded at registration), used by AnyKey-query (D-4).
 	keyedOrder []keyedReg
 
+	// materializing marks the singleton groups being built, and the root-level
+	// scoped ones; a scope has its own map for its scoped groups.
 	materializing map[lifetimeGroup]bool
 
 	disp  *Disposer
@@ -116,40 +118,65 @@ var (
 // root itself, or a scope. Singletons always come from the root's cache and
 // disposer; scoped instances from the resolver's own cache and disposer;
 // transients are built anew with the resolving provider and tracked by its
-// disposer. guard enables the root's materializing (cycle) guard; it is on for
-// the root's single resolves and Build's eager pass, the paths that had it.
+// disposer. materializing is the cycle guard of the scoped groups.
+//
+// A cycle made only of transients is not detected: a transient has no state to
+// mark, and concurrent resolution of the same transient is legitimate.
 type resolver struct {
-	root        *root
-	self        godi.Provider
-	scoped      map[reflect.Type][]any
-	keyedScoped map[keyedEntry][]any
-	disp        *Disposer
-	guard       bool
+	root          *root
+	self          godi.Provider
+	scoped        map[reflect.Type][]any
+	keyedScoped   map[keyedEntry][]any
+	materializing map[lifetimeGroup]bool
+	disp          *Disposer
 }
 
-func (r *root) resolver(guard bool) resolver {
-	return resolver{root: r, self: r, scoped: r.rootScoped, keyedScoped: r.keyedRootScoped, disp: r.disp, guard: guard}
+func (r *root) resolver() resolver {
+	return resolver{root: r, self: r, scoped: r.rootScoped, keyedScoped: r.keyedRootScoped, materializing: r.materializing, disp: r.disp}
 }
 
 func (s *scope) resolver() resolver {
-	return resolver{root: s.root, self: s, scoped: s.scoped, keyedScoped: s.keyedScoped, disp: s.disp}
+	return resolver{root: s.root, self: s, scoped: s.scoped, keyedScoped: s.keyedScoped, materializing: s.materializing, disp: s.disp}
 }
 
-// enter marks group g as being materialized, panicking if it already is (a
-// cycle). The returned func clears the mark; it is a no-op without the guard
-// or when the group is already cached.
+// enter marks group g as being materialized, panicking with
+// godi.ErrCircularDependency if it already is. The returned func clears the
+// mark; both are no-ops when the group is already cached, so resolving a built
+// singleton never writes shared state.
 func (v resolver) enter(g lifetimeGroup, cached bool) func() {
-	if !v.guard || cached {
+	if cached {
 		return func() {}
 	}
-	if v.root.materializing[g] {
-		if g.keyed {
-			panic(fmt.Sprintf("circular dependency detected for keyed type %v key %v", g.ke.t, g.ke.key))
-		}
-		panic(fmt.Sprintf("circular dependency detected for type %v", g.ke.t))
+	marks := v.materializing
+	if g.lifetime == Singleton {
+		marks = v.root.materializing
 	}
-	v.root.materializing[g] = true
-	return func() { delete(v.root.materializing, g) }
+	if marks[g] {
+		service := g.ke.t.String()
+		if g.keyed {
+			service = fmt.Sprintf("keyed %v with key %v", g.ke.t, g.ke.key)
+		}
+		panic(godi.CircularDependencyError(service))
+	}
+	marks[g] = true
+	return func() { delete(marks, g) }
+}
+
+// comparableKey reports whether key can be compared, and so can be a map key. No
+// registration can have any other key: looking one up is a miss.
+func comparableKey(key any) bool { return reflect.ValueOf(key).Comparable() }
+
+// checkKey panics when key cannot be the key of a registration of t.
+func checkKey(t reflect.Type, key any) {
+	if key == nil {
+		return
+	}
+	if !comparableKey(key) {
+		panic(fmt.Errorf("godi: a key of type %T cannot be compared, so it cannot be used as a registration key for type %s", key, t))
+	}
+	if key == godi.AnyKey {
+		panic(godi.AnyKeyRegistrationError(t))
+	}
 }
 
 // group materializes (once) and returns the whole singleton or scoped group of
@@ -222,6 +249,9 @@ func (v resolver) all(t reflect.Type) []any {
 
 // lastKeyed resolves the last registration of ke (nil when ke is unregistered).
 func (v resolver) lastKeyed(ke keyedEntry) any {
+	if !comparableKey(ke.key) {
+		return nil
+	}
 	refs := v.root.keyedRegs[ke]
 	if len(refs) == 0 {
 		return nil
@@ -232,6 +262,9 @@ func (v resolver) lastKeyed(ke keyedEntry) any {
 // allKeyed resolves every registration of ke in registration order (nil when ke
 // is unregistered).
 func (v resolver) allKeyed(ke keyedEntry) []any {
+	if !comparableKey(ke.key) {
+		return nil
+	}
 	refs := v.root.keyedRegs[ke]
 	if len(refs) == 0 {
 		return nil
@@ -265,7 +298,7 @@ func (r *root) GetService(t reflect.Type) any {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return r.resolver(true).last(t)
+	return r.resolver().last(t)
 }
 
 func (r *root) IsService(t reflect.Type) bool {
@@ -295,6 +328,9 @@ func (r *root) IsKeyedService(t reflect.Type, key any) bool {
 	if key == godi.AnyKey {
 		return false
 	}
+	if !comparableKey(key) {
+		return false
+	}
 	ke := keyedEntry{t: t, key: key}
 	if _, ok := r.keyedSingletonFactories[ke]; ok {
 		return true
@@ -320,7 +356,7 @@ func (r *root) GetKeyedService(t reflect.Type, key any) any {
 	if key == godi.AnyKey {
 		panic(godi.AnyKeySingleResolveError(t))
 	}
-	return r.resolver(true).lastKeyed(keyedEntry{t: t, key: key})
+	return r.resolver().lastKeyed(keyedEntry{t: t, key: key})
 }
 
 func (r *root) GetKeyedServices(t reflect.Type, key any) []any {
@@ -328,24 +364,19 @@ func (r *root) GetKeyedServices(t reflect.Type, key any) []any {
 		panic(godi.ProviderClosedError())
 	}
 	if key == nil {
-		return r.resolver(false).all(t)
+		return r.resolver().all(t)
 	}
 	if key == godi.AnyKey {
-		return r.resolver(false).anyKeyed(t)
+		return r.resolver().anyKeyed(t)
 	}
-	return r.resolver(false).allKeyed(keyedEntry{t: t, key: key})
+	return r.resolver().allKeyed(keyedEntry{t: t, key: key})
 }
 
 func (r *root) CreateScope() godi.Scope {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return &scope{
-		root:        r,
-		scoped:      make(map[reflect.Type][]any),
-		keyedScoped: make(map[keyedEntry][]any),
-		disp:        NewDisposer(),
-	}
+	return newScope(r)
 }
 
 // Close releases this provider and its disposables synchronously in LIFO order.
@@ -376,11 +407,23 @@ type scope struct {
 	root        *root
 	scoped      map[reflect.Type][]any
 	keyedScoped map[keyedEntry][]any
-	disp        *Disposer
-	guard       godi.CloseGuard
+	// materializing marks the scoped groups this scope is building.
+	materializing map[lifetimeGroup]bool
+	disp          *Disposer
+	guard         godi.CloseGuard
 }
 
 var _ godi.Scope = (*scope)(nil)
+
+func newScope(r *root) *scope {
+	return &scope{
+		root:          r,
+		scoped:        make(map[reflect.Type][]any),
+		keyedScoped:   make(map[keyedEntry][]any),
+		materializing: make(map[lifetimeGroup]bool),
+		disp:          NewDisposer(),
+	}
+}
 
 // closedGuard reports whether this scope can no longer resolve: either the scope
 // itself was closed, or its root was closed (a closed root invalidates every live
@@ -431,12 +474,7 @@ func (s *scope) CreateScope() godi.Scope {
 	if s.closedGuard() {
 		panic(godi.ProviderClosedError())
 	}
-	return &scope{
-		root:        s.root,
-		scoped:      make(map[reflect.Type][]any),
-		keyedScoped: make(map[keyedEntry][]any),
-		disp:        NewDisposer(),
-	}
+	return newScope(s.root)
 }
 
 // Close releases this scope's disposables synchronously in LIFO order. Like
@@ -526,9 +564,7 @@ func AddTransient[T any](b *Builder, factory func(godi.Provider) T) *Builder {
 
 func AddKeyedSingleton[T any](b *Builder, key any, factory func(godi.Provider) T) *Builder {
 	t := reflect.TypeFor[T]()
-	if key == godi.AnyKey {
-		panic(godi.AnyKeyRegistrationError(t))
-	}
+	checkKey(t, key)
 	b.addDescriptor(serviceDescriptor{
 		serviceType: t,
 		lifetime:    Singleton,
@@ -540,9 +576,7 @@ func AddKeyedSingleton[T any](b *Builder, key any, factory func(godi.Provider) T
 
 func AddKeyedScoped[T any](b *Builder, key any, factory func(godi.Provider) T) *Builder {
 	t := reflect.TypeFor[T]()
-	if key == godi.AnyKey {
-		panic(godi.AnyKeyRegistrationError(t))
-	}
+	checkKey(t, key)
 	b.addDescriptor(serviceDescriptor{
 		serviceType: t,
 		lifetime:    Scoped,
@@ -554,9 +588,7 @@ func AddKeyedScoped[T any](b *Builder, key any, factory func(godi.Provider) T) *
 
 func AddKeyedTransient[T any](b *Builder, key any, factory func(godi.Provider) T) *Builder {
 	t := reflect.TypeFor[T]()
-	if key == godi.AnyKey {
-		panic(godi.AnyKeyRegistrationError(t))
-	}
+	checkKey(t, key)
 	b.addDescriptor(serviceDescriptor{
 		serviceType: t,
 		lifetime:    Transient,
@@ -634,25 +666,34 @@ func (b *Builder) Build() (provider godi.Provider, err error) {
 	}
 	defer func() {
 		if rec := recover(); rec != nil {
-			_ = r.disp.CloseAll()
-			provider, err = nil, fmt.Errorf("runtime build failed materializing singletons: %v", rec)
+			_ = r.disp.Discard()
+			provider = nil
+			if cause, ok := rec.(error); ok {
+				err = fmt.Errorf("runtime build failed materializing singletons: %w", cause)
+			} else {
+				err = fmt.Errorf("runtime build failed materializing singletons: %v", rec)
+			}
 		}
 	}()
-	// Eagerly build every singleton group. This materializes the groups
-	// directly rather than through GetService, whose result is a type's LAST
-	// registration and may not be a singleton. A factory that closes the
+	// Eagerly build every singleton group: unkeyed, then keyed, each in
+	// registration order, as a generated NewRoot does. This materializes the
+	// groups directly rather than through GetService, whose result is a type's
+	// LAST registration and may not be a singleton. A factory that closes the
 	// provider mid-Build still trips the closed guard before the next group.
-	for t := range sf {
-		if r.guard.Closed() {
-			panic(godi.ProviderClosedError())
+	for _, keyed := range []bool{false, true} {
+		for _, d := range b.descriptors {
+			if d.lifetime != Singleton || (d.key != nil) != keyed {
+				continue
+			}
+			if r.guard.Closed() {
+				panic(godi.ProviderClosedError())
+			}
+			if keyed {
+				_ = r.resolver().keyedGroup(Singleton, keyedEntry{t: d.serviceType, key: d.key})
+			} else {
+				_ = r.resolver().group(Singleton, d.serviceType)
+			}
 		}
-		_ = r.resolver(true).group(Singleton, t)
-	}
-	for ke := range ksf {
-		if r.guard.Closed() {
-			panic(godi.ProviderClosedError())
-		}
-		_ = r.resolver(true).keyedGroup(Singleton, ke)
 	}
 	return r, nil
 }

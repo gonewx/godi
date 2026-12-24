@@ -143,7 +143,7 @@ func TestCodegen_ScopedTypedAccessorAfterClosePanics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewRoot: %v", err)
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		sc := root.CreateScope()
 		if err := sc.Close(); err != nil {
 			t.Fatalf("scope Close: %v", err)
@@ -158,7 +158,7 @@ func TestCodegen_ScopedTypedAccessorAfterClosePanics(t *testing.T) {
 			t.Fatalf("NewRoot: %v", err)
 		}
 		sc := root.CreateScope()
-		defer sc.Close()
+		defer func() { _ = sc.Close() }()
 		if err := root.Close(); err != nil {
 			t.Fatalf("root Close: %v", err)
 		}
@@ -171,7 +171,7 @@ func TestCodegen_ScopedTypedAccessorAfterClosePanics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewRoot: %v", err)
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		sc := root.CreateScope()
 		v := sc.(scopedAccessor).FakeDisposableScoped()
 		if v == nil {

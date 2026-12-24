@@ -12,13 +12,15 @@
 //
 // Usage:
 //
-//	godi-gen -pkg <name> [-out <file>] <srcDir>
+//	godi-gen -pkg <name> [-root <Name>] [-out <file>] <srcDir>
 //	godi-gen -version
 //
 // <srcDir> is the directory of the registration package to analyze; -pkg is the
 // package name of the emitted container; -out is the output file (stdout when
-// omitted). -version prints the generator version and exits; the same version
-// is written on the second line of every emitted container. The //go:generate consumer wires this as a build step + CI gate.
+// omitted); -root names the container type (default Root, built by NewRoot), for
+// a package that already declares a Root of its own. -version prints the generator version and exits; the same version
+// is written on the second line of every emitted container. The //go:generate
+// consumer wires this as a build step + CI gate.
 package main
 
 import (
@@ -33,6 +35,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gonewx/godi/internal/genlib"
 	"github.com/gonewx/godi/plan"
@@ -47,6 +51,7 @@ const godiPkgPath = "github.com/gonewx/godi"
 
 func main() {
 	pkgName := flag.String("pkg", "", "package name of the emitted container (required)")
+	root := flag.String("root", genlib.DefaultRootName, "name of the emitted container type")
 	out := flag.String("out", "", "output file path (default: stdout)")
 	showVersion := flag.Bool("version", false, "print the generator version and exit")
 	flag.Parse()
@@ -59,11 +64,16 @@ func main() {
 
 	args := flag.Args()
 	if len(args) != 1 || *pkgName == "" {
-		fmt.Fprintln(os.Stderr, "usage: godi-gen -pkg <name> [-out <file>] <srcDir>\n       godi-gen -version")
+		fmt.Fprintln(os.Stderr, "usage: godi-gen -pkg <name> [-root <Name>] [-out <file>] <srcDir>\n       godi-gen -version")
 		os.Exit(2)
 	}
 
-	src, err := generate(args[0], *pkgName, *out, version)
+	if !token.IsIdentifier(*root) || !token.IsExported(*root) {
+		fmt.Fprintf(os.Stderr, "godi-gen: -root %q is not an exported Go identifier\n", *root)
+		os.Exit(2)
+	}
+
+	src, err := generateNamed(args[0], *pkgName, *out, version, *root)
 	if err != nil {
 		// AD-3 / NFR2: a bad graph (missing New{Impl}, validation failure, load
 		// error, emitted container that does not type-check) produces ZERO bytes
@@ -91,27 +101,71 @@ func main() {
 // version is the generator version stamped into the header; main resolves it
 // once so nothing below reads build info.
 func generate(srcDir, pkgName, outPath, version string) ([]byte, error) {
+	return generateNamed(srcDir, pkgName, outPath, version, genlib.DefaultRootName)
+}
+
+// generateNamed is generate for a container type called root.
+func generateNamed(srcDir, pkgName, outPath, version, root string) ([]byte, error) {
 	if outPath != "" {
 		if err := checkOutDir(outPath); err != nil {
 			return nil, err
 		}
 	}
-	pkg, err := loadPackage(srcDir)
+	pkg, depErrs, err := loadPackage(srcDir)
 	if err != nil {
 		return nil, err
+	}
+	src, err := generateLoaded(pkg, srcDir, pkgName, outPath, version, root)
+	if err != nil && len(depErrs) > 0 {
+		// Types from a package that does not compile are invalid, and whatever
+		// went wrong with them is a consequence.
+		return nil, fmt.Errorf("a dependency of package %q does not compile:\n%s\nas a result: %w",
+			srcDir, strings.Join(depErrs, "\n"), err)
+	}
+	return src, err
+}
+
+func generateLoaded(pkg *packages.Package, srcDir, pkgName, outPath, version, root string) ([]byte, error) {
+	samePkg := pkgName == pkg.Name
+	if samePkg {
+		if err := checkDeclaredNames(pkg, root); err != nil {
+			return nil, err
+		}
 	}
 	reg, err := buildRegistry(pkg, pkgName)
 	if err != nil {
 		return nil, err
 	}
-	src, err := genlib.Generate(reg, pkgName, genlib.WithGeneratorVersion(version))
+	src, err := genlib.Generate(reg, pkgName, genlib.WithGeneratorVersion(version), genlib.WithRootName(root))
 	if err != nil {
 		return nil, err
 	}
-	if err := typeCheckOutput(srcDir, pkgName, outPath, pkgName == pkg.Name, src); err != nil {
+	if err := typeCheckOutput(srcDir, pkgName, outPath, samePkg, src); err != nil {
 		return nil, err
 	}
 	return src, nil
+}
+
+// checkDeclaredNames rejects a container whose own names are already taken by
+// hand-written declarations of the package it joins.
+func checkDeclaredNames(pkg *packages.Package, root string) error {
+	var taken []string
+	for _, file := range pkg.Syntax {
+		if isGeneratedSyntax(pkg.Fset, file) {
+			continue
+		}
+		for _, name := range genlib.DeclaredNames(root) {
+			obj := pkg.Types.Scope().Lookup(name)
+			if obj != nil && file.FileStart <= obj.Pos() && obj.Pos() < file.FileEnd {
+				taken = append(taken, fmt.Sprintf("%s: %s is already declared here", pkg.Fset.Position(obj.Pos()), name))
+			}
+		}
+	}
+	if len(taken) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the container cannot be emitted into package %s, which uses its names:\n%s\n"+
+		"pass -root <Name> to name the container type differently", pkg.Name, strings.Join(taken, "\n"))
 }
 
 // checkOutDir rejects an -out whose directory does not exist (or is not a
@@ -141,67 +195,83 @@ func checkOutDir(outPath string) error {
 // may refer to its declarations (Root, NewRoot, typed accessors), so it stays
 // visible, but once a constructor signature changes it no longer type-checks
 // (or, after an interrupted write, no longer parses) and must not block the
-// very regeneration that fixes it. Hence three steps:
+// very regeneration that fixes it. Hence two attempts:
 //
 //  1. Load as is. Errors located in a generated file are ignored; any other
-//     error, including one without a usable position, is real. With no real
+//     error is real, and so is an import of a hand-written file that could not
+//     be resolved, which go list may report at the generated file. With no real
 //     error, this load is the result.
 //  2. Otherwise retry with every generated file stubbed to its package clause
 //     (generatedFileOverlay) — a broken previous product nothing refers to.
 //     An error-free retry is the result.
-//  3. Otherwise fail, reporting step 1's real errors: the retry's errors
-//     (undefined: Root …) are artifacts of the stubs.
-func loadPackage(dir string) (*packages.Package, error) {
+//
+// Both attempts first read dependencies from export data, which is fast, and
+// are repeated from source when that does not work out: the toolchain's export
+// format may be newer than golang.org/x/tools understands, and only a load from
+// source can say what is wrong in a dependency. If everything fails, the real
+// errors of attempt 1 are reported: the retry's errors (undefined: Root …) are
+// artifacts of the stubs.
+//
+// The second result lists the errors in dependencies. They do not fail the load
+// by themselves, because the registrations may not touch what is broken.
+func loadPackage(dir string) (*packages.Package, []string, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, fmt.Errorf("load %q: %w", dir, err)
+		return nil, nil, fmt.Errorf("load %q: %w", dir, err)
 	}
 	stubs, err := generatedFileOverlay(absDir)
 	if err != nil {
-		return nil, fmt.Errorf("load %q: %w", dir, err)
+		return nil, nil, fmt.Errorf("load %q: %w", dir, err)
 	}
 
-	pkg, err := loadOnce(dir, nil)
-	if err != nil {
-		return nil, err
-	}
+	var pkg *packages.Package
 	var real []string
-	for _, e := range pkg.Errors {
-		if _, generated := stubs[loadErrorFile(e, absDir)]; !generated {
-			real = append(real, e.Error())
+	for _, mode := range []packages.LoadMode{loadExport, loadSource} {
+		pkg, err = loadOnce(dir, mode, nil)
+		if err != nil {
+			continue
+		}
+		real = nil
+		for _, e := range pkg.Errors {
+			if _, generated := stubs[loadErrorFile(e, absDir)]; !generated {
+				real = append(real, e.Error())
+			}
+		}
+		if len(real) == 0 && pkg.Types != nil && pkg.TypesInfo != nil && importsResolved(pkg) {
+			return pkg, dependencyErrors(pkg), nil
+		}
+		if len(stubs) > 0 {
+			if retry, err := loadOnce(dir, mode, stubs); err == nil && len(retry.Errors) == 0 {
+				return retry, dependencyErrors(retry), nil
+			}
 		}
 	}
-	if len(real) == 0 && pkg.Types != nil && pkg.TypesInfo != nil {
-		return pkg, nil
-	}
-
-	if len(stubs) > 0 {
-		if retry, err := loadOnce(dir, stubs); err == nil && len(retry.Errors) == 0 {
-			return retry, nil
-		}
+	if err != nil {
+		return nil, nil, err
 	}
 
 	if len(real) == 0 {
-		// Only generated-file errors, yet no usable type information.
+		// Only errors located in generated files, yet the load is unusable.
 		for _, e := range pkg.Errors {
 			real = append(real, e.Error())
 		}
 	}
-	return nil, fmt.Errorf("package %q failed to load/type-check:\n%s",
-		dir, strings.Join(real, "\n"))
+	return nil, nil, fmt.Errorf("package %q failed to load/type-check:\n%s",
+		dir, strings.Join(append(dependencyErrors(pkg), real...), "\n"))
 }
+
+// The two ways to load a package with type information: dependencies from the
+// export data the go command compiles, or everything from source.
+const (
+	loadExport = packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
+		packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports
+	loadSource = loadExport | packages.NeedDeps
+)
 
 // loadOnce runs one packages.Load of the package at dir with overlay and
 // returns the single package, errors and all.
-func loadOnce(dir string, overlay map[string][]byte) (*packages.Package, error) {
-	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
-			packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports |
-			packages.NeedDeps,
-		Dir:     dir,
-		Overlay: overlay,
-	}
-	pkgs, err := packages.Load(cfg, ".")
+func loadOnce(dir string, mode packages.LoadMode, overlay map[string][]byte) (*packages.Package, error) {
+	pkgs, err := packages.Load(&packages.Config{Mode: mode, Dir: dir, Overlay: overlay}, ".")
 	if err != nil {
 		return nil, fmt.Errorf("load %q: %w", dir, err)
 	}
@@ -209,6 +279,41 @@ func loadOnce(dir string, overlay map[string][]byte) (*packages.Package, error) 
 		return nil, fmt.Errorf("load %q: expected exactly 1 package, got %d", dir, len(pkgs))
 	}
 	return pkgs[0], nil
+}
+
+// importsResolved reports whether every import of the hand-written files led to
+// a package. The type checker substitutes an incomplete one when it did not.
+func importsResolved(pkg *packages.Package) bool {
+	for _, file := range pkg.Syntax {
+		if isGeneratedSyntax(pkg.Fset, file) {
+			continue
+		}
+		for _, spec := range file.Imports {
+			if p := pkg.TypesInfo.PkgNameOf(spec); p != nil && !p.Imported().Complete() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// dependencyErrors lists the errors in the packages pkg depends on, ignoring
+// their generated containers: each is regenerated on its own. Only a load from
+// source records any.
+func dependencyErrors(pkg *packages.Package) []string {
+	var out []string
+	packages.Visit([]*packages.Package{pkg}, nil, func(p *packages.Package) {
+		if p == pkg {
+			return
+		}
+		for _, e := range p.Errors {
+			src, err := os.ReadFile(loadErrorFile(e, ""))
+			if err != nil || !hasGeneratedHeader(src) {
+				out = append(out, e.Error())
+			}
+		}
+	})
+	return out
 }
 
 // loadErrorFile returns the absolute path of the file e is located in, or ""
@@ -347,18 +452,21 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 	// elemIndex additionally maps a service type to ALL registrations carrying it
 	// (multi-impl), so factoryDeps can read a GetServices call as a dependency
 	// on each of them (validation only).
+	// Service types are indexed last: a registration of *Foo answers for *Foo
+	// even when a later one registers the same Impl as IFoo.
 	depIndex := make(map[string]string, len(regs)*2)
 	elemIndex := make(map[string][]string, len(regs))
 	for _, rg := range regs {
-		if rg.keyed {
-			continue
+		if !rg.keyed && rg.form == "A" && rg.implType != nil {
+			depIndex[typeKey(rg.implType)] = serviceName(rg)
+			depIndex[typeKey(types.NewPointer(rg.implType))] = serviceName(rg)
 		}
-		name := serviceName(rg)
-		depIndex[typeKey(rg.iType)] = name
-		elemIndex[typeKey(rg.iType)] = append(elemIndex[typeKey(rg.iType)], name)
-		if rg.form == "A" && rg.implType != nil {
-			depIndex[typeKey(rg.implType)] = name
-			depIndex[typeKey(types.NewPointer(rg.implType))] = name
+	}
+	for _, rg := range regs {
+		if !rg.keyed {
+			name, key := serviceName(rg), typeKey(rg.iType)
+			depIndex[key] = name
+			elemIndex[key] = append(elemIndex[key], name)
 		}
 	}
 
@@ -402,7 +510,7 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 			if isAnyKeyExpr(pkg, rg.keyExpr) {
 				genErrs = append(genErrs, fmt.Sprintf(
 					"keyed service %q: AnyKey is a query-only sentinel and cannot be used as a "+
-						"registration key (catch-all registration has no Go mechanism, AD-17/D-3)",
+						"registration key (a service for every key cannot be registered)",
 					s.Name))
 				continue
 			}
@@ -415,14 +523,14 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 			if !tvOK || tv.Value == nil {
 				genErrs = append(genErrs, fmt.Sprintf(
 					"keyed service %q: key expression %s is not a compile-time constant; "+
-						"codegen requires constant keys for switch case arms (D-1)",
+						"the generated container needs constant keys for its switch cases",
 					s.Name, rg.keyText))
 				continue
 			}
 
 			// Detect value-equal but text-distinct keys for the same type,
 			// which would produce duplicate case arms → compile error.
-			sk := keyedSeen{goTypeKey: typeKey(rg.iType), valStr: tv.Value.String()}
+			sk := keyedSeen{goTypeKey: typeKey(rg.iType), valStr: tv.Value.ExactString()}
 			if prev, dup := seenKeyed[sk]; dup && prev != rg.keyText {
 				genErrs = append(genErrs, fmt.Sprintf(
 					"keyed service %q: key %s has the same value as %s "+
@@ -490,23 +598,20 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 			continue
 		}
 
-		ctorObj := implPkg.Scope().Lookup("New" + implName)
-		ctorFn, _ := ctorObj.(*types.Func)
-		if ctorFn == nil {
-			// AC2 gen-time gate: no New{Impl} -> reject with a form-B hint.
+		ctorFn, ctorErr := findConstructor(impl, implPkg.Path() == localImportPath)
+		if ctorErr != nil {
 			genErrs = append(genErrs, fmt.Sprintf(
-				"form-A service %q (%s): no constructor New%s found in package %q. "+
-					"Add a New%s constructor, or register it with form B "+
-					"godi.AddSingletonFactory[%s](r, factory) (AD-8).",
-				implName, shortTypeName(rg.iType), implName, implPkg.Path(),
-				implName, shortTypeName(rg.iType)))
+				"form-A service %q (%s): %v. Add one, or register it with form B "+
+					"godi.AddSingletonFactory[%s](r, factory).",
+				implName, shortTypeName(rg.iType), ctorErr, shortTypeName(rg.iType)))
 			continue
 		}
+		ctorName := ctorFn.Name()
 
 		sig, ok := ctorFn.Type().(*types.Signature)
 		if !ok {
 			genErrs = append(genErrs, fmt.Sprintf(
-				"form-A service %q: New%s is not a function", s.Name, implName))
+				"form-A service %q: %s is not a function", s.Name, ctorName))
 			continue
 		}
 
@@ -526,9 +631,9 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 		if typeArgs := impl.TypeArgs(); genericCtor && typeArgs != nil && typeArgs.Len() > 0 {
 			if sig.TypeParams().Len() != typeArgs.Len() {
 				genErrs = append(genErrs, fmt.Sprintf(
-					"form-A service %q: constructor New%s has %d type parameter(s) but %s has %d type "+
+					"form-A service %q: constructor %s has %d type parameter(s) but %s has %d type "+
 						"argument(s); make them match, or register it with form B",
-					s.Name, implName, sig.TypeParams().Len(), shortTypeName(rg.implType), typeArgs.Len()))
+					s.Name, ctorName, sig.TypeParams().Len(), shortTypeName(rg.implType), typeArgs.Len()))
 				continue
 			}
 			if typeArgs.Len() > 1 {
@@ -543,8 +648,8 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 			instSig, instErr := types.Instantiate(nil, ctorFn.Type(), targs, false)
 			if instErr != nil {
 				genErrs = append(genErrs, fmt.Sprintf(
-					"form-A service %q: cannot instantiate constructor New%s with the closed "+
-						"type arguments: %v", s.Name, implName, instErr))
+					"form-A service %q: cannot instantiate constructor %s with the closed "+
+						"type arguments: %v", s.Name, ctorName, instErr))
 				continue
 			}
 			if isig, ok := instSig.(*types.Signature); ok {
@@ -559,7 +664,13 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 		// so reject it at gen time with a clear message (AD-8) instead.
 		if resErr := validateCtorResults(sig); resErr != nil {
 			genErrs = append(genErrs, fmt.Sprintf(
-				"form-A service %q: New%s %v", s.Name, implName, resErr))
+				"form-A service %q: %s %v", s.Name, ctorName, resErr))
+			continue
+		}
+		if result := sig.Results().At(0).Type(); !types.AssignableTo(result, rg.iType) {
+			genErrs = append(genErrs, fmt.Sprintf("%s: form-A service %q: %s returns %s, which is not a %s%s",
+				pkg.Fset.Position(rg.pos), s.Name, ctorName, relativeTypeName(result, pkg.Types),
+				relativeTypeName(rg.iType, pkg.Types), mismatchReason(result, rg.iType)))
 			continue
 		}
 
@@ -568,9 +679,9 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 		// Same-package constructors stay bare because an emitted file cannot import
 		// its own package.
 		if qualifier := imports.aliasOf(implPkg); qualifier != "" {
-			s.Ctor = qualifier + ".New" + implName
+			s.Ctor = qualifier + "." + ctorName
 		} else {
-			s.Ctor = "New" + implName
+			s.Ctor = ctorName
 		}
 		if typeArgs := impl.TypeArgs(); genericCtor && typeArgs != nil && typeArgs.Len() > 0 {
 			args := make([]string, typeArgs.Len())
@@ -579,7 +690,7 @@ func buildRegistry(pkg *packages.Package, pkgName string) (*plan.Registry, error
 			}
 			s.Ctor += "[" + strings.Join(args, ", ") + "]"
 		}
-		s.Deps = constructorDeps(sig, depIndex, imports)
+		s.Deps, s.Variadic = constructorDeps(sig, depIndex, elemIndex, imports)
 		s.CtorErr = hasTrailingError(sig)
 		s.Disposable = implementsCloser(rg.implType)
 		s.AsyncDisposable = implementsAsyncDisposable(rg.implType, asyncIface)
@@ -1482,13 +1593,82 @@ func typeArgsString(targs *types.TypeList) string {
 func sanitizeIdent(s string) string {
 	var b strings.Builder
 	for _, c := range s {
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) || c == '_' {
 			b.WriteRune(c)
 		} else {
 			b.WriteByte('_')
 		}
 	}
 	return b.String()
+}
+
+// findConstructor returns the constructor of impl: New{Impl}, or new{Impl} with
+// the first letter of the type name in upper case (newFoo for Foo and foo). The
+// latter could as well belong to the type whose name differs from impl's only in
+// that letter, so its result must be impl, or an interface when there is no such
+// type; being unexported, it can only be called from its own package (samePkg).
+func findConstructor(impl *types.Named, samePkg bool) (*types.Func, error) {
+	name, scope := impl.Obj().Name(), impl.Obj().Pkg().Scope()
+	if fn, ok := scope.Lookup("New" + name).(*types.Func); ok {
+		return fn, nil
+	}
+	first, size := utf8.DecodeRuneInString(name)
+	upper := string(unicode.ToUpper(first)) + name[size:]
+	fn, ok := scope.Lookup("new" + upper).(*types.Func)
+	if !ok {
+		return nil, fmt.Errorf("no constructor New%s or new%s found in package %q", name, upper, impl.Obj().Pkg().Path())
+	}
+	if !samePkg {
+		return nil, fmt.Errorf("no constructor New%s found in package %q, and %s is unexported, so the container "+
+			"cannot call it from another package", name, impl.Obj().Pkg().Path(), fn.Name())
+	}
+	if results := fn.Signature().Results(); results.Len() > 0 {
+		result := types.Unalias(results.At(0).Type())
+		if p, ok := result.(*types.Pointer); ok {
+			result = types.Unalias(p.Elem())
+		}
+		named, _ := result.(*types.Named)
+		_, twin := scope.Lookup(upper).(*types.TypeName)
+		if upper == name {
+			_, twin = scope.Lookup(string(unicode.ToLower(first)) + name[size:]).(*types.TypeName)
+		}
+		if (named == nil || named.Obj() != impl.Obj()) && (twin || !types.IsInterface(result)) {
+			return nil, fmt.Errorf("no constructor New%s found in package %q, and %s returns %s, not %s",
+				name, impl.Obj().Pkg().Path(), fn.Name(), relativeTypeName(results.At(0).Type(), impl.Obj().Pkg()), name)
+		}
+	}
+	return fn, nil
+}
+
+// relativeTypeName renders t for a message, qualified by package name except for
+// the types of pkg.
+func relativeTypeName(t types.Type, pkg *types.Package) string {
+	return types.TypeString(t, func(p *types.Package) string {
+		if p == pkg {
+			return ""
+		}
+		return p.Name()
+	})
+}
+
+// mismatchReason says, as ": reason", why got does not implement the interface
+// want; it is empty when want is not an interface.
+func mismatchReason(got, want types.Type) string {
+	iface, ok := want.Underlying().(*types.Interface)
+	if !ok {
+		return ""
+	}
+	if _, isPtr := types.Unalias(got).(*types.Pointer); !isPtr && types.Implements(types.NewPointer(got), iface) {
+		return ": its methods have a pointer receiver; return a pointer"
+	}
+	method, wrongType := types.MissingMethod(got, iface, true)
+	switch {
+	case method == nil:
+		return ""
+	case wrongType:
+		return fmt.Sprintf(": method %s has the wrong signature", method.Name())
+	}
+	return ": missing method " + method.Name()
 }
 
 // constructorDeps reads a constructor's parameters left to right and maps each
@@ -1499,19 +1679,36 @@ func sanitizeIdent(s string) string {
 // pkgB.Config would collide with a registered service named "Config"
 // (pkgA.Config) in Validate's by-name lookup and silently inject the wrong
 // instance instead of reporting the missing dependency.
-func constructorDeps(sig *types.Signature, depIndex map[string]string, imports *importSet) []string {
+//
+// A slice parameter takes every registration of its element type. When there is
+// none, a slice of a named interface is an empty list (plan.EmptyList), as in
+// dotnet; any other slice is reported as missing, because []string or []*Foo
+// without a registration is much more likely an oversight. A variadic parameter
+// is optional by its declaration, so it is left out instead, whatever its type;
+// variadic reports that the last entry of deps supplies one.
+func constructorDeps(sig *types.Signature, depIndex map[string]string, elemIndex map[string][]string, imports *importSet) (deps []string, variadic bool) {
 	params := sig.Params()
 	if params.Len() == 0 {
-		return nil
+		return nil, false
 	}
-	deps := make([]string, 0, params.Len())
+	deps = make([]string, 0, params.Len())
 	for i := 0; i < params.Len(); i++ {
 		pt := unalias(params.At(i).Type())
 		if sliceType, ok := pt.(*types.Slice); ok {
 			elemType := sliceType.Elem()
-			if _, ok := depIndex[typeKey(elemType)]; ok {
+			isVariadic := sig.Variadic() && i == params.Len()-1
+			// The impl types in depIndex are no element types of a collection.
+			if len(elemIndex[typeKey(elemType)]) > 0 {
 				goType := imports.canonicalType(elemType)
 				deps = append(deps, "[]"+goType)
+				variadic = isVariadic
+				continue
+			}
+			if isVariadic {
+				continue
+			}
+			if _, registered := depIndex[typeKey(pt)]; !registered && isNamedInterface(elemType) {
+				deps = append(deps, plan.EmptyList)
 				continue
 			}
 		}
@@ -1523,7 +1720,12 @@ func constructorDeps(sig *types.Signature, depIndex map[string]string, imports *
 		// with a same-short-named registered service.
 		deps = append(deps, typeKey(pt))
 	}
-	return deps
+	return deps, variadic
+}
+
+func isNamedInterface(t types.Type) bool {
+	_, named := types.Unalias(t).(*types.Named)
+	return named && types.IsInterface(t)
 }
 
 // validateCtorResults checks that a New{Impl} constructor returns exactly one
@@ -1609,15 +1811,15 @@ func implementsAsyncDisposable(impl types.Type, iface *types.Interface) bool {
 
 // asyncDisposableInterface returns the godi.AsyncDisposable interface type from
 // the loaded godi package (D-7 — read the real type rather than synthesize a
-// context.Context signature). The generator loads dependencies with
-// NeedDeps|NeedTypes, so the godi package's types are available via pkg.Imports.
-// Returns nil if godi is not among the direct imports.
+// context.Context signature). Returns nil if godi is not among the direct
+// imports.
 func asyncDisposableInterface(pkg *packages.Package) *types.Interface {
-	godiPkg := pkg.Imports[godiPkgPath]
-	if godiPkg == nil || godiPkg.Types == nil {
-		return nil
+	var obj types.Object
+	for _, imp := range pkg.Types.Imports() {
+		if imp.Path() == godiPkgPath {
+			obj = imp.Scope().Lookup("AsyncDisposable")
+		}
 	}
-	obj := godiPkg.Types.Scope().Lookup("AsyncDisposable")
 	if obj == nil {
 		return nil
 	}

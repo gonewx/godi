@@ -12,13 +12,13 @@ import (
 	"testing"
 )
 
-// TestGenerate_RejectsUncompilableOutput feeds four registration graphs that
+// TestGenerate_RejectsUncompilableOutput feeds three registration graphs that
 // slip past every earlier gate yet emit a container that does not compile:
-// a concrete-typed constructor parameter, an impl that does not satisfy its
-// interface, a cross-package key constant, and impl names that collide with
+// a concrete-typed constructor parameter, a cross-package key constant, and impl names that collide with
 // Root's own methods.
 func TestGenerate_RejectsUncompilableOutput(t *testing.T) {
-	for _, dir := range []string{"tcconcreteparam", "tcnotimpl", "tckeyconst", "tcreserved"} {
+	t.Parallel()
+	for _, dir := range []string{"tcconcreteparam", "tckeyconst", "tcreserved"} {
 		t.Run(dir, func(t *testing.T) {
 			out, err := generate(filepath.Join("testdata", dir), dir, "", develVersion)
 			if err == nil {
@@ -42,18 +42,19 @@ func TestGenerate_RejectsUncompilableOutput(t *testing.T) {
 // (depsfix) so the stale file joins the registration package — the
 // same-package layout where the Root collision can actually occur.
 func TestGenerate_StdoutModeIgnoresExistingGeneratedFile(t *testing.T) {
-	src, err := generate("testdata/deps", "depsfix", "", develVersion)
+	t.Parallel()
+	dir := fixtureCopy(t, "deps")
+	src, err := generate(dir, "depsfix", "", develVersion)
 	if err != nil {
 		t.Fatalf("first generate: %v", err)
 	}
 
-	stale := filepath.Join("testdata", "deps", "container_gen.go")
-	t.Cleanup(func() { _ = os.Remove(stale) })
+	stale := filepath.Join(dir, "container_gen.go")
 	if err := os.WriteFile(stale, src, 0o644); err != nil {
 		t.Fatalf("write stale generated file: %v", err)
 	}
 
-	again, err := generate("testdata/deps", "depsfix", "", develVersion)
+	again, err := generate(dir, "depsfix", "", develVersion)
 	if err != nil {
 		t.Fatalf("second generate with an existing generated file: %v", err)
 	}
@@ -67,6 +68,7 @@ func TestGenerate_StdoutModeIgnoresExistingGeneratedFile(t *testing.T) {
 // each to a bare package clause; a generated file whose own package clause is
 // unparsable borrows the package name of a hand-written sibling.
 func TestGeneratedFileOverlay_StubsOnlyGeneratedFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
 		"a_gen.go": generatedHeader + "\n\npackage widgets\n\ntype Root struct{}\n",

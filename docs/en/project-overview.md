@@ -26,10 +26,10 @@ deliberately non-generic `Provider` interface, rather than as methods on it.
 | Component | Version / Choice | Notes |
 | --- | --- | --- |
 | Go | 1.27 | `go.mod` `go 1.27`; unlocks method-level type parameters (AD-5) |
-| Toolchain pin | go 1.27.0 | `mise.toml`; GA shipped 2026-08-19, pinned to the then-current stable patch |
-| golang.org/x/tools | v0.49.0 | sole external dep; `go/packages` for static analysis (NFR6) |
-| golang.org/x/mod | v0.39.0 | indirect dep of x/tools |
-| golang.org/x/sync | v0.22.0 | indirect dep of x/tools |
+| Toolchain pin | go 1.27 | `mise.toml`; resolves to the latest 1.27 patch release |
+| golang.org/x/tools | v0.52.0 | sole external dep; `go/packages` for static analysis (NFR6) |
+| golang.org/x/mod | v0.42.0 | indirect dep of x/tools |
+| golang.org/x/sync | v0.24.0 | indirect dep of x/tools |
 | Baseline semantics | .NET 10, v10.0.9 | the conformance corpus is ported from this release |
 | Test framework | stdlib only | no testify; assertions are thin wrappers over `testing.TB` |
 | Module path | `github.com/gonewx/godi` | package `godi` sits at the module root |
@@ -85,7 +85,8 @@ Registration functions are **pure static markers** (AD-7): they are read by stat
 analysis and never executed. Two forms exist per lifetime:
 
 - **Form A** (primary, AD-8) — maps interface `I` to implementation `Impl`; the
-  generator discovers the strict `New{Impl}` constructor and wires its
+  generator discovers the strict `New{Impl}` constructor (or the unexported
+  `newImpl`, when generating into the same package) and wires its
   dependencies directly.
 - **Form B** (escape hatch) — supplies a `func(Provider) I` factory whose argument
   expression is inlined. Because Go forbids generic-function overloading, form B
@@ -104,7 +105,7 @@ type parameters (AD-5). Its seven-method face is pinned by AD-16:
 
 | Method | Purpose |
 | --- | --- |
-| `GetService(t reflect.Type) any` | resolve by type; miss returns `nil` (never panic) |
+| `GetService(t reflect.Type) any` | resolve by type; a miss returns `nil`; after `Close` it panics with `ErrProviderClosed`, as do the other resolution methods and `CreateScope` |
 | `IsService(t reflect.Type) bool` | pure existence query |
 | `IsKeyedService(t reflect.Type, key any) bool` | keyed existence query; `AnyKey` returns `false`, never panics |
 | `GetKeyedService(t reflect.Type, key any) any` | resolve by (type, key); `nil` key routes to unkeyed |

@@ -67,7 +67,9 @@ Checked against source on 2026-08-22 — re-verify if the generator changes:
    `cmd/godi-gen/testdata/**`): local `var r godi.Registry`, pass `&r`, use
    the bare impl type name — the generator resolves constructors via
    `Lookup("New" + implName)` (`cmd/godi-gen/main.go`). Example bodies must be
-   self-consistent: never resolve a service that is not registered.
+   self-consistent: never resolve a service that is not registered. The
+   generator also accepts an unexported `newImpl` in the same package
+   (`findConstructor`); examples use `New{Impl}`.
 4. Consumers run the generator through the `tool` directive: install with
    `go get -tool github.com/gonewx/godi/cmd/godi-gen`, and write the directive
    as `//go:generate go tool godi-gen -pkg <name> -out container_gen.go .`.

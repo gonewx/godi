@@ -235,7 +235,7 @@ func TestConformanceLifetimes_DifferentialEquivalence(t *testing.T) {
 		st := reflect.TypeFor[fakes.IFakeScopedService]()
 		rootScoped := p.GetService(st)
 		scope := p.CreateScope()
-		defer scope.Close()
+		defer func() { _ = scope.Close() }()
 		scopeScoped := scope.GetService(st)
 		return rootScoped != scopeScoped // must be true (different instances)
 	})

@@ -12,27 +12,25 @@ import (
 	"testing"
 )
 
-// runLazyFixture generates the container for testdata/<dir> next to its
-// registration source (removed on cleanup) and runs the fixture's own
-// behavior_test.go against it in a GOWORK=off subprocess.
+// runLazyFixture generates the container for a copy of testdata/<dir> next to
+// its registration source and runs the fixture's own behavior_test.go against it.
 func runLazyFixture(t *testing.T, dir string) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping subprocess (go test) behavior check in -short mode")
 	}
-	fixture := filepath.Join("testdata", dir)
+	fixture := fixtureCopy(t, dir)
 	out := filepath.Join(fixture, "container_gen.go")
 	src, err := generate(fixture, dir, out, develVersion)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Remove(out) })
 	if err := os.WriteFile(out, src, 0o644); err != nil {
 		t.Fatalf("write container: %v", err)
 	}
 
-	cmd := exec.Command("go", "test", "-count=1", "./"+fixture)
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd := exec.Command("go", "test", "-count=1", ".")
+	cmd.Dir = fixture
 	if outp, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s behavior test failed: %v\n%s", dir, err, outp)
 	}
@@ -42,6 +40,7 @@ func runLazyFixture(t *testing.T, dir string) {
 // function factory registered before the singleton it resolves must observe the
 // built instance, not a nil field.
 func TestLazySingleton_NamedFactorySeesLaterRegisteredDependency(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazynamedfactory")
 }
 
@@ -49,12 +48,14 @@ func TestLazySingleton_NamedFactorySeesLaterRegisteredDependency(t *testing.T) {
 // factory resolving a keyed singleton must not depend on keyed singletons being
 // wired first.
 func TestLazySingleton_UnkeyedFactoryResolvesKeyedSingleton(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazykeyeddep")
 }
 
 // TestLazySingleton_MissingDependencyBecomesNewRootError (B2): a factory that
 // resolves an unregistered service makes NewRoot return an error, not panic.
 func TestLazySingleton_MissingDependencyBecomesNewRootError(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazymissing")
 }
 
@@ -64,6 +65,7 @@ func TestLazySingleton_MissingDependencyBecomesNewRootError(t *testing.T) {
 // error is returned from NewRoot wrapped (errors.Is) after the tracked
 // disposables built so far are released.
 func TestLazySingleton_ConstructorErrorsBecomeNewRootError(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazyctorerr")
 }
 
@@ -72,6 +74,7 @@ func TestLazySingleton_ConstructorErrorsBecomeNewRootError(t *testing.T) {
 // argument position, as in the lazy accessors) and receive two distinct
 // instances.
 func TestTransient_DuplicateErrorReturningDependency(t *testing.T) {
+	t.Parallel()
 	runLazyFixture(t, "lazytransientdupdep")
 }
 

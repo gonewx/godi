@@ -75,12 +75,12 @@ func TestGenerate_ScopedServicesUseLazyAccessors(t *testing.T) {
 	testutil.True(t, !strings.Contains(newRoot, "return nil, err"),
 		"NewRoot must fail only through its recover branch:\n"+newRoot)
 	for _, n := range []string{"Req", "Tx", "Uow", "KFoo__k_"} {
-		testutil.True(t, !(strings.Contains(newRoot, "get_"+n+"()") || strings.Contains(newRoot, "f_"+n)),
+		testutil.True(t, !strings.Contains(newRoot, "get_"+n+"()") && !strings.Contains(newRoot, "f_"+n),
 			"NewRoot must not build scoped "+n+":\n"+newRoot)
 	}
 	for _, h := range []string{"func (r *Root) CreateScope() ", "func (s *scope) CreateScope() "} {
 		body := methodBody(t, code, h)
-		testutil.True(t, !(strings.Contains(body, "get_") || strings.Contains(body, ".f_") || strings.Contains(body, "svc.New")),
+		testutil.True(t, !strings.Contains(body, "get_") && !strings.Contains(body, ".f_") && !strings.Contains(body, "svc.New"),
 			h+" must only allocate the scope:\n"+body)
 	}
 

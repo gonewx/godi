@@ -27,14 +27,6 @@
 | [Extensions 差异](../../conformance/EXTENSIONS_DIVERGENCE.md) | conformance/ | Extensions 语义差异 |
 | [开放泛型差异](../../conformance/OPEN_GENERIC_DIVERGENCE.md) | conformance/ | 开放泛型语义差异 |
 
-## 规划产物
-
-| 文档 | 位置 |
-|---|---|
-| SPEC（正典契约） | `_bmad-output/specs/spec-godi/` |
-| 架构 Spine（17 AD） | `_bmad-output/planning-artifacts/architecture/` |
-| Epics & Stories | `_bmad-output/planning-artifacts/epics.md` |
-
 ---
 
 [English version →](../en/index.md)

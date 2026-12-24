@@ -3,14 +3,14 @@
 ## 环境准备
 
 godi 的 Go 工具链由 [mise](https://mise.jdx.dev) 在项目级锁定（`mise.toml`），当前
-锁定 `go = "1.27.0"`（Go 1.27 已于 2026-08-19 GA，锁定当前正式补丁版）。Go 1.27 是
+锁定 `go = "1.27"`（取最新的 1.27 补丁版）。Go 1.27 是
 必需的：它解锁具体结构体上的方法级类型参数（AD-5），支撑 `provider.Get[T]()` 泛型
 方法 API。
 
 ```bash
-mise install                       # 安装锁定的 Go 工具链（含 go 1.27.0）
+mise install                       # 安装锁定的 Go 工具链（含最新的 go 1.27.x）
 eval "$(mise activate bash)"       # 在当前 shell 激活 mise（或用 mise exec -- ...）
-go version                         # 应显示 go1.27.0
+go version                         # 应显示 go1.27.x
 ```
 
 `mise.toml` 还设置了 `GOWORK=off`（godi 作为独立模块构建，上级目录的 `go.work` 不能接管），
@@ -18,10 +18,10 @@ go version                         # 应显示 go1.27.0
 `mise exec -- make <目标>` 运行各目标。
 
 激活 mise 后，`go` 自动解析到锁定版本。唯一外部依赖是 `golang.org/x/tools`
-（v0.49.0，供 generator 静态分析），无需 testify 等测试依赖——套件仅用标准库。
+（v0.52.0，供 generator 静态分析），无需 testify 等测试依赖——套件仅用标准库。
 
 > Go 1.27 解锁方法级类型参数（AD-5）。升级到更新 **minor** 时同时升 `mise.toml`
-> 与 `go.mod` 的 `go` 指令；1.27.x 补丁版通常只需调整 `mise.toml`。
+> 与 `go.mod` 的 `go` 指令；`golang.org/x/tools` 也要一起升，因为生成器会读取工具链的导出数据。
 
 ## 常用命令
 
@@ -35,6 +35,7 @@ go version                         # 应显示 go1.27.0
 | `make golden` | 重生成 golden 基准（`-run Golden -update-golden`） |
 | `make cover` | 生成 HTML 覆盖率报告（`coverage.html`） |
 | `make vet` | 运行 `go vet` |
+| `make lint` | 用默认规则运行 golangci-lint（`.golangci.yml`） |
 | `make fmt` | 格式化全部 Go 源码 |
 | `make tidy` | 整理模块图 |
 | `make build` | 运行 `go build ./...` |
@@ -76,9 +77,9 @@ CI 运行的每条命令都是 Makefile 目标，工具链和环境变量由 `mi
 
 `.github/workflows/test.yml` 在 push 到 `main` 和每个 PR 上运行：
 
-1. **`jdx/mise-action`** 按 `mise.toml` 供给工具链与环境（Go、`gh`、`GOWORK=off`）。
+1. **`jdx/mise-action`** 按 `mise.toml` 供给工具链与环境（Go、golangci-lint、`gh`、`GOWORK=off`）。
 2. **`make fmt-check`**：对主模块包目录跑 `gofmt -l`，非空即失败。
-3. **`make vet`**。
+3. **`make vet`**、**`make lint`**。
 4. **`make build`**。
 5. **`make generate-check`（AD-3 / NFR2）**：跑 `go generate ./...`，生成代码有漂移即失败；
    坏图（缺失/捕获/循环）必须被拒并产零字节。

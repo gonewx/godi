@@ -9,6 +9,52 @@ import (
 	"testing"
 )
 
+// fixtureCopy copies testdata/<name> into a throwaway module and returns the
+// copy, for tests that write next to a fixture's sources: an interrupted run
+// must not leave files in the source tree.
+func fixtureCopy(t *testing.T, name string) string {
+	t.Helper()
+	files := make(map[string]string)
+	root := filepath.Join("testdata", name)
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel("testdata", path)
+		if err != nil {
+			return err
+		}
+		files[rel] = strings.ReplaceAll(string(body), "github.com/gonewx/godi/cmd/godi-gen/testdata/", "tmpmod/")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(filepath.Dir(tempPackage(t, files)), name)
+}
+
+// vetOutput writes src as the package <dir>/zz_compile_check and runs go vet on
+// it, which fully type-checks it.
+func vetOutput(t *testing.T, dir string, src []byte) {
+	t.Helper()
+	pkg := filepath.Join(dir, "zz_compile_check")
+	if err := os.Mkdir(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "container_gen.go"), src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "vet", ".")
+	cmd.Dir = pkg
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the container must compile; go vet said:\n%s", out)
+	}
+}
+
 // tempPackage writes files into a throwaway module that uses this checkout of
 // godi and returns the directory of its registration package "app". Nothing is
 // written into the source tree. A file name may contain a subdirectory.
@@ -37,8 +83,6 @@ func tempPackage(t *testing.T, files map[string]string) string {
 	for name, body := range files {
 		write(name, body)
 	}
-	t.Setenv("GOWORK", "off")
-	t.Setenv("GOFLAGS", "-mod=mod")
 	return filepath.Join(mod, "app")
 }
 
@@ -109,6 +153,7 @@ var _ godi.Registry
 // A marker takes effect whatever the surrounding condition says, so one written
 // under control flow never means what it reads as.
 func TestMarkerUnderControlFlowIsRejected(t *testing.T) {
+	t.Parallel()
 	bodies := map[string]string{
 		"if":     "if on {\n\t\tgodi.AddSingleton[ICache, Redis](r)\n\t}",
 		"else":   "if on {\n\t} else {\n\t\tgodi.AddSingleton[ICache, Redis](r)\n\t}",
@@ -132,6 +177,7 @@ func TestMarkerUnderControlFlowIsRejected(t *testing.T) {
 // Registrations the generator cannot read must reject generation instead of
 // yielding a container that silently lacks them.
 func TestUnreadableRegistrationIsRejected(t *testing.T) {
+	t.Parallel()
 	mods := `package mods
 
 import "github.com/gonewx/godi"
@@ -182,6 +228,7 @@ func Add[T any](r *godi.Registry) {}
 // Same-package functions and methods with concrete markers are read directly,
 // however they are called.
 func TestReadableRegistrationFunctionsAreAccepted(t *testing.T) {
+	t.Parallel()
 	src, err := generateTemp(t, map[string]string{
 		"app/cache.go": cacheDecls,
 		"app/reg.go": `package app
@@ -215,6 +262,7 @@ func register() {
 // An alias and the type it denotes are one service type, in registrations,
 // constructor parameters and implementations alike.
 func TestAliasIsTheSameServiceType(t *testing.T) {
+	t.Parallel()
 	runTemp(t, map[string]string{
 		"app/cache.go": cacheDecls,
 		"app/reg.go": `package app
@@ -253,6 +301,7 @@ import (
 )
 
 func TestAlias(t *testing.T) {
+	t.Parallel()
 	root, err := NewRoot()
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +325,7 @@ func TestAlias(t *testing.T) {
 // silently return another instance of the same type; differently typed
 // duplicates keep theirs, since a shift there no longer compiles.
 func TestNumberedAccessorsOfOneTypeAreNotExported(t *testing.T) {
+	t.Parallel()
 	src, err := generateTemp(t, map[string]string{
 		"a/a.go": "package a\n\ntype Impl struct{}\n\nfunc New" + "Impl() *Impl { return &Impl{} }\n",
 		"b/b.go": "package b\n\ntype Impl struct{}\n\nfunc New" + "Impl() *Impl { return &Impl{} }\n",
@@ -319,6 +369,7 @@ func register() {
 // A factory is inlined into a method of the container, so a name that would
 // mean something else there must be rejected.
 func TestFactoryNameBoundElsewhereIsRejected(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ decls, params, factory, want string }{
 		"package variable shadowed by the receiver": {
 			decls: "var r any = 1\n", factory: "&Box{r}", want: "receiver"},
@@ -339,6 +390,7 @@ func TestFactoryNameBoundElsewhereIsRejected(t *testing.T) {
 
 // Names the factory declares itself, and struct fields, are free to be anything.
 func TestFactoryOwnNamesAreAccepted(t *testing.T) {
+	t.Parallel()
 	_, err := generateTemp(t, map[string]string{
 		"app/reg.go": `package app
 
@@ -366,6 +418,7 @@ func register() {
 
 // New{Impl} of a closed generic implementation need not be generic itself.
 func TestGenericImplWithNonGenericConstructor(t *testing.T) {
+	t.Parallel()
 	src, err := generateTemp(t, map[string]string{
 		"app/reg.go": `package app
 
@@ -391,6 +444,7 @@ func register() {
 }
 
 func TestGenericConstructorArityMismatchIsRejected(t *testing.T) {
+	t.Parallel()
 	wantRejected(t, map[string]string{
 		"app/reg.go": `package app
 
@@ -412,6 +466,7 @@ func register() {
 // A failed NewRoot names the service whose construction failed, not the one
 // that asked for it, and keeps the cause.
 func TestNewRootErrorNamesFailingService(t *testing.T) {
+	t.Parallel()
 	runTemp(t, map[string]string{
 		"app/reg.go": `package app
 
@@ -456,6 +511,7 @@ import (
 )
 
 func TestName(t *testing.T) {
+	t.Parallel()
 	_, err := NewRoot()
 	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "DB") || strings.Contains(err.Error(), "Repo") {
 		t.Errorf("NewRoot error = %v, want one naming DB and wrapping the cause", err)
@@ -471,6 +527,7 @@ func TestName(t *testing.T) {
 
 // A dependency failure that a factory recovered from is not blamed for a later one.
 func TestNewRootErrorIgnoresToleratedFailure(t *testing.T) {
+	t.Parallel()
 	runTemp(t, map[string]string{
 		"app/reg.go": `package app
 
@@ -516,6 +573,7 @@ import (
 )
 
 func TestBlame(t *testing.T) {
+	t.Parallel()
 	_, err := NewRoot()
 	if err == nil || !strings.Contains(err.Error(), "constructing Broken: broken") {
 		t.Errorf("NewRoot error = %v, want one naming Broken", err)
@@ -527,6 +585,7 @@ func TestBlame(t *testing.T) {
 
 // Every exported way to resolve rejects a closed container.
 func TestAccessorsRejectClosedContainer(t *testing.T) {
+	t.Parallel()
 	runTemp(t, map[string]string{
 		"app/reg.go": `package app
 
@@ -562,6 +621,7 @@ import (
 )
 
 func TestClosed(t *testing.T) {
+	t.Parallel()
 	root, err := NewRoot()
 	if err != nil {
 		t.Fatal(err)
@@ -604,6 +664,7 @@ func TestClosed(t *testing.T) {
 
 // The closed guard also covers a container that holds nothing but singletons.
 func TestSingletonOnlyAccessorRejectsClosedContainer(t *testing.T) {
+	t.Parallel()
 	src, err := generateTemp(t, map[string]string{
 		"app/cache.go": cacheDecls,
 		"app/reg.go":   "package app\n\nimport \"github.com/gonewx/godi\"\n\nfunc register(r *godi.Registry) { godi.AddSingleton[ICache, Mem](r) }\n",

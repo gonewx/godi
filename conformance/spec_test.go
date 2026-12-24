@@ -139,7 +139,7 @@ func TestConformance_SingletonSharedNotReconstructed(t *testing.T) {
 		p := f.Build(t)
 		t.Cleanup(func() { _ = p.Close() })
 
-		var direct any = p.GetService(reflect.TypeFor[fakes.IFakeService]())
+		direct := p.GetService(reflect.TypeFor[fakes.IFakeService]())
 		var injected any = p.GetService(reflect.TypeFor[fakes.IFakeConsumer]()).(fakes.IFakeConsumer).Dependency()
 
 		testutil.NotNil(t, direct)

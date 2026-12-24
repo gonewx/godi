@@ -1,9 +1,6 @@
 package main
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +8,7 @@ import (
 )
 
 func TestGenerator_FormBConcretePointerServiceTypes(t *testing.T) {
+	t.Parallel()
 	src, err := generate("testdata/concretefactory", "codegen", "", develVersion)
 	testutil.NoError(t, err)
 
@@ -27,20 +25,13 @@ func TestGenerator_FormBConcretePointerServiceTypes(t *testing.T) {
 }
 
 func TestGenerator_FormBConcretePointerOutputCompiles(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping subprocess (go vet) compile check in -short mode")
 	}
 
-	src, err := generate("testdata/concretefactory", "compilecheck", "", develVersion)
+	dir := fixtureCopy(t, "concretefactory")
+	src, err := generate(dir, "compilecheck", "", develVersion)
 	testutil.NoError(t, err)
-
-	dir := filepath.Join("testdata", "concretefactory", "zz_compile_check")
-	testutil.NoError(t, os.MkdirAll(dir, 0o755))
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "container_gen.go"), src, 0o644))
-
-	cmd := exec.Command("go", "vet", "./"+dir)
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	out, vetErr := cmd.CombinedOutput()
-	testutil.True(t, vetErr == nil, "concrete-pointer container must type-check; go vet said:\n"+string(out))
+	vetOutput(t, dir, src)
 }

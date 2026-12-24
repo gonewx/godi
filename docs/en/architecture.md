@@ -59,14 +59,14 @@ to emit formatted Go (AD-3).
 **Runtime provider** (`runtime/provider.go`): a `Builder` accumulates registrations
 into `reflect.Type`-keyed factory maps; `Build()` produces a root/scope pair.
 Singletons are materialized during `Build()`; scoped services are materialized on
-first resolution. Cycle detection covers singleton and root-scoped materialization
-during single-value resolution on the root and during `Build()`; scope resolution,
-transients, and collection resolution are not checked. The disposer tracks what
+first resolution. Cycle detection covers singleton and scoped materialization, on
+the root and in scopes; a cycle made only of transients is not detected. The disposer tracks what
 needs releasing.
 
 **Codegen provider** (`internal/genlib`): consumes a `plan.Registry` and emits a
-`Root` struct with one field per service. Resolution is a `type switch` on
-`reflect.TypeFor[T]()`, so `GetService` dispatches without constructing anything
+`Root` struct with one field per service. Resolution is a switch on
+`reflect.TypeFor[T]()` — from 16 service types on, a switch on the type's number
+in a map — so `GetService` dispatches without constructing anything
 reflectively. Singletons are built once inside `NewRoot()`; scoped services are
 built on first resolution within their scope. Both go through generated
 accessors that detect construction cycles.
@@ -107,7 +107,8 @@ result forces zero-byte generator output (AD-3).
 ## Disposer Pattern
 
 `runtime.Disposer` releases in **LIFO** order via `Track` / `TrackAsync` /
-`CloseAll` / `CloseAllAsync`. Generated containers and the runtime provider
+`CloseAll` / `CloseAllAsync`, and `Discard` after a failed build. An item that
+panics while closing does not stop the rest. Generated containers and the runtime provider
 both track through `TrackAny`, which dispatches on the dynamic type:
 `io.Closer` via `Track`, otherwise `godi.AsyncDisposable` via `TrackAsync`.
 The generator emits it for form A implementations that are statically
