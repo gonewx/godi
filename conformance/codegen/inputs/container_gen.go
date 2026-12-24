@@ -242,12 +242,17 @@ func (r *Root) GetKeyedServices(t reflect.Type, key any) []any {
 	return nil
 }
 
-func (r *Root) CreateScope() godi.Scope {
+// NewScope opens a child scope. Unlike CreateScope it returns the concrete type,
+// which has the typed accessors.
+func (r *Root) NewScope() *RootScope {
 	if r.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return &scope{root: r, disp: runtime.NewDisposer()}
+	return &RootScope{root: r, disp: runtime.NewDisposer()}
 }
+
+// CreateScope is NewScope for callers that only know godi.Provider.
+func (r *Root) CreateScope() godi.Scope { return r.NewScope() }
 
 func (r *Root) Close() error {
 	return r.guard.Close(func() error { return r.disp.CloseAll() })
@@ -257,7 +262,8 @@ func (r *Root) CloseAsync(ctx context.Context) error {
 	return r.guard.Close(func() error { return r.disp.CloseAllAsync(ctx) })
 }
 
-type scope struct {
+// RootScope is a child scope of Root: scoped services have one instance in each.
+type RootScope struct {
 	root       *Root
 	f_Session  *Session
 	st_Session uint8
@@ -265,9 +271,9 @@ type scope struct {
 	guard      godi.CloseGuard
 }
 
-var _ godi.Scope = (*scope)(nil)
+var _ godi.Scope = (*RootScope)(nil)
 
-func (s *scope) GetService(t reflect.Type) any {
+func (s *RootScope) GetService(t reflect.Type) any {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -284,7 +290,7 @@ func (s *scope) GetService(t reflect.Type) any {
 	return nil
 }
 
-func (s *scope) IsService(t reflect.Type) bool {
+func (s *RootScope) IsService(t reflect.Type) bool {
 	switch t {
 	case reflect.TypeFor[*Conn]():
 		return true
@@ -298,11 +304,11 @@ func (s *scope) IsService(t reflect.Type) bool {
 	return false
 }
 
-func (s *scope) IsKeyedService(t reflect.Type, key any) bool {
+func (s *RootScope) IsKeyedService(t reflect.Type, key any) bool {
 	return s.root.IsKeyedService(t, key)
 }
 
-func (s *scope) GetKeyedService(t reflect.Type, key any) any {
+func (s *RootScope) GetKeyedService(t reflect.Type, key any) any {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -315,7 +321,7 @@ func (s *scope) GetKeyedService(t reflect.Type, key any) any {
 	return nil
 }
 
-func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
+func (s *RootScope) GetKeyedServices(t reflect.Type, key any) []any {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
@@ -335,22 +341,27 @@ func (s *scope) GetKeyedServices(t reflect.Type, key any) []any {
 	return nil
 }
 
-func (s *scope) CreateScope() godi.Scope {
+// NewScope opens a child scope. Unlike CreateScope it returns the concrete type,
+// which has the typed accessors.
+func (s *RootScope) NewScope() *RootScope {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
-	return &scope{root: s.root, disp: runtime.NewDisposer()}
+	return &RootScope{root: s.root, disp: runtime.NewDisposer()}
 }
 
-func (s *scope) Close() error {
+// CreateScope is NewScope for callers that only know godi.Provider.
+func (s *RootScope) CreateScope() godi.Scope { return s.NewScope() }
+
+func (s *RootScope) Close() error {
 	return s.guard.Close(func() error { return s.disp.CloseAll() })
 }
 
-func (s *scope) CloseAsync(ctx context.Context) error {
+func (s *RootScope) CloseAsync(ctx context.Context) error {
 	return s.guard.Close(func() error { return s.disp.CloseAllAsync(ctx) })
 }
 
-func (s *scope) get_Session() *Session {
+func (s *RootScope) get_Session() *Session {
 	if s.st_Session == 2 {
 		return s.f_Session
 	}
@@ -369,28 +380,28 @@ func (s *scope) get_Session() *Session {
 	return v
 }
 
-func (s *scope) Ptr_Conn() *Conn {
+func (s *RootScope) Ptr_Conn() *Conn {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_Ptr_Conn()
 }
 
-func (s *scope) Store() *Store {
+func (s *RootScope) Store() *Store {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.root.get_Store()
 }
 
-func (s *scope) Session() *Session {
+func (s *RootScope) Session() *Session {
 	if s.guard.Closed() || s.root.guard.Closed() {
 		panic(godi.ProviderClosedError())
 	}
 	return s.get_Session()
 }
 
-func (s *scope) Get[T any]() (T, bool) {
+func (s *RootScope) Get[T any]() (T, bool) {
 	v := s.GetService(reflect.TypeFor[T]())
 	if v == nil {
 		var zero T
@@ -400,7 +411,7 @@ func (s *scope) Get[T any]() (T, bool) {
 	return t, ok
 }
 
-func (s *scope) GetRequired[T any]() T {
+func (s *RootScope) GetRequired[T any]() T {
 	if v, ok := s.Get[T](); ok {
 		return v
 	}

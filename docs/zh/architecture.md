@@ -73,6 +73,7 @@ generator 按包路径（`github.com/gonewx/godi`）+ 函数名双重匹配 DSL 
 - 输入（`AddInput`）是 `NewRoot` 的参数，直接存入字段，disposer 不追踪。
 - 单例在 `NewRoot()` 内构造一次；作用域服务在所属作用域内首次解析时才构造。两者
   都经由生成的访问器完成，访问器会检出构造循环。
+- `NewScope()` 返回具体类型 `*RootScope`；`CreateScope()` 以 `godi.Scope` 返回同样的值。
 
 ## Provider 接口
 

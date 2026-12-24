@@ -78,10 +78,10 @@ func TestEmitLifetimes_ScopeStructHasScopedFields(t *testing.T) {
 	testutil.NoError(t, err)
 	code := string(src)
 
-	testutil.True(t, strings.Contains(code, "type scope struct"),
+	testutil.True(t, strings.Contains(code, "type RootScope struct"),
 		"scope struct must be emitted")
 	// The scope struct must have its own scoped fields, not just a root pointer.
-	scopeIdx := strings.Index(code, "type scope struct")
+	scopeIdx := strings.Index(code, "type RootScope struct")
 	testutil.True(t, scopeIdx >= 0, "scope struct must exist")
 	scopeBlock := code[scopeIdx:]
 	testutil.True(t, strings.Contains(scopeBlock, "root"),
@@ -100,7 +100,7 @@ func TestEmitLifetimes_ScopeHasNewMethodForTransient(t *testing.T) {
 	testutil.NoError(t, err)
 	code := string(src)
 
-	testutil.True(t, strings.Contains(code, "func (s *scope) NewWidget()"),
+	testutil.True(t, strings.Contains(code, "func (s *RootScope) NewWidget()"),
 		"scope must emit NewWidget() method for transient (D-4)")
 }
 
@@ -131,7 +131,7 @@ func TestEmitLifetimes_GetServiceDispatchesByLifetime(t *testing.T) {
 	testutil.True(t, strings.Contains(code, "func (r *Root) GetService"),
 		"Root must have GetService")
 	// Scope GetService must also dispatch (not just delegate everything to root)
-	testutil.True(t, strings.Contains(code, "func (s *scope) GetService"),
+	testutil.True(t, strings.Contains(code, "func (s *RootScope) GetService"),
 		"scope must have its own GetService (not pure delegation)")
 }
 
@@ -194,7 +194,7 @@ func TestEmitLifetimes_TransientDepsAccessScopeFields(t *testing.T) {
 	testutil.NoError(t, err)
 	code := string(src)
 
-	body := methodBody(t, code, "func (s *scope) NewWidget()")
+	body := methodBody(t, code, "func (s *RootScope) NewWidget()")
 	testutil.True(t, strings.Contains(body, "s.get_Request()"),
 		"scope's NewWidget() must resolve its scoped dependency through the scope accessor:\n"+body)
 }

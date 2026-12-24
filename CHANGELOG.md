@@ -18,16 +18,19 @@ version number.
    of other packages into the analyzed package. The generator reports each one with its position.
 3. Where registrations share a name and a type, replace `root.X()`, `root.X__2()` and
    `root.NewX()` with `GetRequired`, `GetServices` or keyed registrations.
-4. If the package has a declaration called `rootTypeIndex`, rename it or pass `-root`.
+4. If the package has a declaration called `RootScope` or `rootTypeIndex`, rename it or pass `-root`.
+5. In the package of the container, replace the type `scope` with `RootScope`.
 
 ### Added
 
+- `NewScope()` on the container and its scopes returns the concrete scope type, so other packages can
+  use the typed accessors of a scope. `CreateScope()` still returns `godi.Scope`.
 - `godi.AddInput[T]` declares a value the caller passes to the container: it becomes a parameter of
   `NewRoot` and resolves like a singleton. The container never closes it. A nil pointer, interface,
   func or channel is reported as `godi.ErrNilInput`. Containers without inputs keep `NewRoot()`.
   The runtime provider has the counterpart `runtime.AddInput`.
 - Generator flag `-root <Name>` names the container type, for a package that already declares
-  `Root`, `NewRoot` or `scope`. Such a conflict is reported with its position.
+  `Root`, `NewRoot` or `RootScope`. Such a conflict is reported with its position.
 - Form A accepts the unexported constructor `newFoo` for `Foo` and `foo` when the container is
   generated into the same package. `New{Impl}` still comes first.
 - Form A constructors and `activator` constructors may be variadic. The container passes every
@@ -38,6 +41,9 @@ version number.
 
 ### Changed
 
+- **Breaking:** the generated scope type is exported and called `RootScope` instead of `scope`. A service
+  whose method would be called `NewScope` (one named `NewScope`, or a transient named `Scope`) is
+  rejected.
 - **Breaking:** a marker inside `if`, `for`, `switch` or `select` is rejected. It used to be
   registered regardless of the condition, so both branches of an `if` took effect.
 - **Breaking:** registrations the generator cannot read are rejected instead of being left out of

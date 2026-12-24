@@ -146,7 +146,7 @@ func TestEmitAsyncDispose_CloseAsyncMethodEmittedOnScope(t *testing.T) {
 	testutil.NoError(t, err)
 	code := string(src)
 
-	idx := strings.Index(code, "func (s *scope) CloseAsync(ctx context.Context) error")
+	idx := strings.Index(code, "func (s *RootScope) CloseAsync(ctx context.Context) error")
 	testutil.True(t, idx >= 0, "scope must have a CloseAsync(ctx context.Context) error method")
 
 	scopeCloseAsyncBlock := code[idx:]

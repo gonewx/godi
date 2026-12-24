@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// reservedMethodNames are Provider interface methods (AD-16) emitted on every
-// generated Root/scope struct. A service whose Name matches one of these would
+// reservedMethodNames are Provider interface methods (AD-16), and NewScope,
+// emitted on every generated Root/RootScope struct. A service whose Name matches one of these would
 // produce a typed accessor that redeclares the method with a different
 // signature, breaking compilation.
 var reservedMethodNames = map[string]struct{}{
@@ -15,6 +15,7 @@ var reservedMethodNames = map[string]struct{}{
 	"GetKeyedService":  {},
 	"GetKeyedServices": {},
 	"CreateScope":      {},
+	"NewScope":         {},
 	"Close":            {},
 }
 
@@ -60,6 +61,13 @@ func (r *Registry) Validate() []error {
 		if _, reserved := reservedMethodNames[s.Name]; reserved {
 			errs = append(errs, fmt.Errorf(
 				"reserved service name: %q collides with Provider method; choose a different implementation name",
+				s.Name,
+			))
+		}
+		// The method that builds a transient is called New<Name>.
+		if s.Lifetime == Transient && s.Name == "Scope" && !s.Positional {
+			errs = append(errs, fmt.Errorf(
+				"reserved service name: the method building transient %q would be NewScope, which opens a scope; choose a different implementation name",
 				s.Name,
 			))
 		}

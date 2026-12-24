@@ -217,9 +217,9 @@ func TestRootName(t *testing.T) {
 	files := map[string]string{
 		"app/reg.go": regFile(`
 type Root struct{ v int }
-type scope struct{}
+type RootScope struct{}
 func NewRoot() *Root { return &Root{v: 5} }
-var _ scope
+var _ RootScope
 type Dep struct{}
 func NewDep() *Dep { return &Dep{} }
 `, "\tgodi.AddSingleton[*Root, Root](r)\n\tgodi.AddScoped[*Dep, Dep](r)\n\tgodi.AddTransientFactory[int](r, func(p godi.Provider) int { return NewRoot().v })"),

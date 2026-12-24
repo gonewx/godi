@@ -233,7 +233,7 @@ func TestEmitDispose_ScopeCloseCallsCloseAll(t *testing.T) {
 	code := string(src)
 
 	// Find scope's Close method
-	scopeCloseIdx := strings.Index(code, "func (s *scope) Close()")
+	scopeCloseIdx := strings.Index(code, "func (s *RootScope) Close()")
 	testutil.True(t, scopeCloseIdx >= 0, "scope must have Close method")
 	scopeCloseBlock := code[scopeCloseIdx:]
 	testutil.True(t, strings.Contains(scopeCloseBlock, "disp.CloseAll()"),

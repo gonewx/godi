@@ -83,14 +83,14 @@ func TestEmitTypedAccessors_RootHasScopedAccessor(t *testing.T) {
 // TestEmitTypedAccessors_ScopeHasSingletonAccessor: scope struct must have a
 // typed accessor for singletons that delegates to root:
 //
-//	func (s *scope) FakeService() fakes.IFakeService { return s.root.f_FakeService }
+//	func (s *RootScope) FakeService() fakes.IFakeService { return s.root.f_FakeService }
 func TestEmitTypedAccessors_ScopeHasSingletonAccessor(t *testing.T) {
 	src, err := genlib.Generate(typedAccessorRegistry(), "codegen")
 	testutil.NoError(t, err)
 	code := string(src)
 
 	testutil.True(t,
-		strings.Contains(code, "func (s *scope) FakeService() fakes.IFakeService"),
+		strings.Contains(code, "func (s *RootScope) FakeService() fakes.IFakeService"),
 		"scope must have typed accessor for singleton: FakeService() fakes.IFakeService")
 }
 
@@ -99,14 +99,14 @@ func TestEmitTypedAccessors_ScopeHasSingletonAccessor(t *testing.T) {
 // TestEmitTypedAccessors_ScopeHasScopedAccessor: scope struct must have a
 // typed accessor for scoped services returning its own field:
 //
-//	func (s *scope) FakeScopedService() fakes.IFakeScopedService { return s.f_FakeScopedService }
+//	func (s *RootScope) FakeScopedService() fakes.IFakeScopedService { return s.f_FakeScopedService }
 func TestEmitTypedAccessors_ScopeHasScopedAccessor(t *testing.T) {
 	src, err := genlib.Generate(typedAccessorRegistry(), "codegen")
 	testutil.NoError(t, err)
 	code := string(src)
 
 	testutil.True(t,
-		strings.Contains(code, "func (s *scope) FakeScopedService() fakes.IFakeScopedService"),
+		strings.Contains(code, "func (s *RootScope) FakeScopedService() fakes.IFakeScopedService"),
 		"scope must have typed accessor for scoped: FakeScopedService() fakes.IFakeScopedService")
 }
 

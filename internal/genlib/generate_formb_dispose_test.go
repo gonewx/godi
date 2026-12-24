@@ -63,11 +63,11 @@ func TestGenerate_FormBServicesAreTrackedDynamically(t *testing.T) {
 		"the singleton accessor must track the form-B singleton")
 	testutil.True(t, strings.Contains(methodBody(t, code, "func (r *Root) get_Scoped("), "r.disp.TrackAny(v)"),
 		"Root's scoped accessor must track the Root-as-scope form-B scoped instance")
-	testutil.True(t, strings.Contains(methodBody(t, code, "func (s *scope) get_Scoped("), "s.disp.TrackAny(v)"),
+	testutil.True(t, strings.Contains(methodBody(t, code, "func (s *RootScope) get_Scoped("), "s.disp.TrackAny(v)"),
 		"the scope's scoped accessor must track the form-B scoped instance")
 	testutil.True(t, strings.Contains(methodBody(t, code, "func (r *Root) NewTrans("), "r.disp.TrackAny(v)"),
 		"Root.NewTrans must track the form-B transient")
-	testutil.True(t, strings.Contains(methodBody(t, code, "func (s *scope) NewTrans("), "s.disp.TrackAny(v)"),
+	testutil.True(t, strings.Contains(methodBody(t, code, "func (s *RootScope) NewTrans("), "s.disp.TrackAny(v)"),
 		"scope.NewTrans must track the form-B transient")
 
 	testutil.True(t, strings.Contains(code, "func (r *Root) CloseAsync("),

@@ -17,14 +17,17 @@ godi 所有值得注意的变更都记录在这里。格式遵循
    生成器会逐条给出位置。
 3. 名称和类型都相同的重复注册，把 `root.X()`、`root.X__2()`、`root.NewX()` 换成 `GetRequired`、
    `GetServices` 或键控注册。
-4. 如果包里有名为 `rootTypeIndex` 的声明，改名或传 `-root`。
+4. 如果包里有名为 `RootScope` 或 `rootTypeIndex` 的声明，改名或传 `-root`。
+5. 在容器所在的包里，把类型 `scope` 换成 `RootScope`。
 
 ### Added
 
+- 容器和作用域新增 `NewScope()`，返回作用域的具体类型，其他包因此可以使用作用域的类型化访问器。
+  `CreateScope()` 仍返回 `godi.Scope`。
 - `godi.AddInput[T]` 声明一个由调用方传给容器的值：它成为 `NewRoot` 的参数，解析方式与 singleton 相同。
   容器从不关闭它。指针、接口、函数或 channel 为 nil 时报告 `godi.ErrNilInput`。没有输入的容器，
   `NewRoot()` 不变。运行时 provider 有对应的 `runtime.AddInput`。
-- 生成器新增 `-root <Name>`，用来命名容器类型，适用于已经声明了 `Root`、`NewRoot` 或 `scope` 的包。
+- 生成器新增 `-root <Name>`，用来命名容器类型，适用于已经声明了 `Root`、`NewRoot` 或 `RootScope` 的包。
   这类冲突会连同位置一起报告。
 - 容器生成到同一个包时，形态 A 接受未导出的构造函数 `newFoo`，对应 `Foo` 和 `foo`。`New{Impl}` 仍然
   优先。
@@ -34,6 +37,8 @@ godi 所有值得注意的变更都记录在这里。格式遵循
 
 ### Changed
 
+- **破坏性变更：** 生成的作用域类型改为导出，名字从 `scope` 变为 `RootScope`。会生成 `NewScope` 方法的
+  服务（名为 `NewScope` 的服务，或名为 `Scope` 的 transient）会被拒绝。
 - **破坏性变更：** `if`、`for`、`switch`、`select` 里的标记会被拒绝。以前不管条件如何都会注册，
   `if` 的两个分支会同时生效。
 - **破坏性变更：** 生成器读不到的注册会被拒绝，不再从容器里悄悄漏掉：接收 `godi.Registry` 的

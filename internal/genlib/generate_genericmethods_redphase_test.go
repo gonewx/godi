@@ -59,10 +59,10 @@ func TestEmitGenericGetMethods_ScopeHasGetAndGetRequired(t *testing.T) {
 	code := string(src)
 
 	testutil.True(t,
-		strings.Contains(code, "func (s *scope) Get[T any]() (T, bool) {"),
+		strings.Contains(code, "func (s *RootScope) Get[T any]() (T, bool) {"),
 		"scope must have method-level generic Get[T any]() (T, bool)")
 	testutil.True(t,
-		strings.Contains(code, "func (s *scope) GetRequired[T any]() T {"),
+		strings.Contains(code, "func (s *RootScope) GetRequired[T any]() T {"),
 		"scope must have method-level generic GetRequired[T any]() T")
 }
 

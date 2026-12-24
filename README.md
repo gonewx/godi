@@ -90,6 +90,17 @@ defer scope.Close()   // disposes Disposables in this scope, LIFO
 repo := godi.GetRequired[Repo](scope)
 ```
 
+Code that holds the `*Root` can open the scope with `NewScope` instead. It
+returns the concrete type, so a service that is not registered is a compile
+error:
+
+```go
+scope := root.NewScope() // *di.RootScope
+defer scope.Close()
+
+repo := scope.PgRepo()   // named after the implementation
+```
+
 ### Values known only at run time
 
 Configuration or an open connection exists before the container does. Declare
@@ -129,7 +140,7 @@ without regenerating shows up as drift too.
 - **Registrations must be readable in the analyzed package.** The generator rejects, with the source position, what it cannot honor: a marker inside `if`, `for`, `switch` or `select` (a condition around a marker has no effect, because markers never run), a call that passes a `godi.Registry` to a function declared in another package, a generic method that registers through its type parameters, and a marker used as a function value. To choose an implementation at run time, decide inside a form B factory.
 - **Duplicate registrations of one type have no typed accessor.** When several registrations share both the accessor name and the type, only their source position tells them apart, so the container exports neither `<Name>()` nor `New<Name>()` for them. Resolve them with `GetRequired` (last registration), `GetServices` (all, in order), or give each a key.
 - **Collection parameters may be empty only when that is plausible.** A constructor parameter `[]T` receives every registration of `T`. With none, a slice of a named interface is empty, while any other slice (`[]string`, `[]*Plugin`) is reported as a missing registration. A variadic parameter `...T` is optional: it receives every registration of `T`, or nothing.
-- **The container declares package-level names.** They are `Root`, `NewRoot`, `scope` and `rootTypeIndex`. If the package already uses one, pass `-root AppContainer` to the generator; it then emits `AppContainer`, `NewAppContainer`, `appContainerScope` and `appContainerTypeIndex`.
+- **The container declares package-level names.** They are `Root`, `NewRoot`, `RootScope` and `rootTypeIndex`. If the package already uses one, pass `-root AppContainer` to the generator; it then emits `AppContainer`, `NewAppContainer`, `AppContainerScope` and `appContainerTypeIndex`.
 - **Changing the inputs changes `NewRoot`.** The generator type-checks the package it writes into, so update the calls of `NewRoot` in that package (test files aside) before you regenerate. An input that is an interface holding a nil pointer is not recognized as nil. Inputs cannot be keyed, and a scope cannot have inputs of its own.
 - **The generator and the library versions must match.** A regenerated container calls helper symbols in the library, so a generator newer than the `github.com/gonewx/godi` version in `go.mod` emits a container that fails the type-check, and generation is rejected. Running the generator as `go tool godi-gen` (see [Installation](#installation)) keeps the two at the same version; a generator installed separately with `go install` is not tied to `go.mod` and can drift. After upgrading the library, regenerate every container.
 
