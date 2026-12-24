@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"go/token"
+	"go/types"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -403,6 +406,9 @@ func emitRootStruct(buf *emitter, singletons, scoped []plan.Service, disposables
 	// 2 built.
 	for _, s := range singletons {
 		buf.printf("\tf_%s %s\n", sanitizeFieldName(s.Name), s.GoType)
+		if s.Input {
+			continue // set by NewRoot, never built
+		}
 		buf.printf("\tst_%s uint8\n", sanitizeFieldName(s.Name))
 	}
 	for _, s := range concatServices(scoped, keyedSingletons, keyedScoped) {
@@ -440,8 +446,26 @@ func emitProviderAssertion(buf *emitter) {
 func emitNewRoot(buf *emitter, singletons, keyedSingletons []plan.Service, disposables bool) {
 	buf.printf("// NewRoot builds every singleton. A panic during construction is returned as\n")
 	buf.printf("// an error after tracked disposables are released.\n")
-	buf.printf("func NewRoot() (root *Root, err error) {\n")
+	if slices.ContainsFunc(singletons, func(s plan.Service) bool { return s.Input }) {
+		buf.printf("//\n// The arguments stay the caller's: closing the container does not close them.\n")
+	}
+	inputs, params := inputParams(singletons)
+	decls := make([]string, len(inputs))
+	for i, s := range inputs {
+		decls[i] = params[i] + " " + s.GoType
+	}
+	buf.printf("func NewRoot(%s) (root *Root, err error) {\n", strings.Join(decls, ", "))
+	for i, s := range inputs {
+		if s.Nilable {
+			buf.printf("\tif %s == nil {\n", params[i])
+			buf.printf("\t\treturn nil, godi.NilInputError(%q)\n", s.GoType)
+			buf.printf("\t}\n")
+		}
+	}
 	buf.printf("\tr := &Root{}\n")
+	for i, s := range inputs {
+		buf.printf("\tr.f_%s = %s\n", sanitizeFieldName(s.Name), params[i])
+	}
 	if disposables {
 		buf.printf("\tr.disp = runtime.NewDisposer()\n")
 	}
@@ -455,11 +479,48 @@ func emitNewRoot(buf *emitter, singletons, keyedSingletons []plan.Service, dispo
 	buf.printf("\t}()\n")
 
 	for _, s := range concatServices(singletons, keyedSingletons) {
+		if s.Input {
+			continue
+		}
 		buf.printf("\tr.get_%s()\n", sanitizeFieldName(s.Name))
 	}
 
 	buf.printf("\treturn r, nil\n")
 	buf.printf("}\n\n")
+}
+
+// inputParams returns the inputs among singletons and the name of NewRoot's
+// parameter for each: the service's name in lower camel case, numbered when it
+// repeats or is taken by something the body of NewRoot refers to.
+func inputParams(singletons []plan.Service) (inputs []plan.Service, names []string) {
+	used := map[string]bool{"r": true, "rec": true, "root": true, "err": true, "godi": true, "runtime": true}
+	for _, s := range singletons {
+		if !s.Input {
+			continue
+		}
+		base := lowerCamel(strings.TrimPrefix(sanitizeFieldName(s.Name), "Ptr_"))
+		name := base
+		for i := 2; used[name] || token.IsKeyword(name) || types.Universe.Lookup(name) != nil; i++ {
+			name = fmt.Sprintf("%s%d", base, i)
+		}
+		used[name] = true
+		inputs, names = append(inputs, s), append(names, name)
+	}
+	return inputs, names
+}
+
+// lowerCamel lowers the leading word of an exported identifier, treating an
+// initialism as one word: ServerConfig → serverConfig, HTTPClient → httpClient.
+func lowerCamel(s string) string {
+	runes := []rune(s)
+	for i := range runes {
+		startsNextWord := i > 0 && i+1 < len(runes) && unicode.IsLower(runes[i+1])
+		if !unicode.IsUpper(runes[i]) || startsNextWord {
+			break
+		}
+		runes[i] = unicode.ToLower(runes[i])
+	}
+	return string(runes)
 }
 
 // emitLazyAccessor writes the accessor that builds service s on first access and
@@ -479,6 +540,10 @@ func emitLazyAccessor(buf *emitter, recv, recvType string, s plan.Service, depCt
 	n := sanitizeFieldName(s.Name)
 	recordsFailure := s.Lifetime == plan.Singleton
 	buf.printf("func (%s %s) get_%s() %s {\n", recv, recvType, n, s.GoType)
+	if s.Input {
+		buf.printf("\treturn %s.f_%s\n}\n\n", recv, n)
+		return
+	}
 	buf.printf("\tif %s.st_%s == 2 {\n", recv, n)
 	buf.printf("\t\treturn %s.f_%s\n", recv, n)
 	buf.printf("\t}\n")

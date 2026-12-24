@@ -21,6 +21,9 @@ godi 所有值得注意的变更都记录在这里。格式遵循
 
 ### Added
 
+- `godi.AddInput[T]` 声明一个由调用方传给容器的值：它成为 `NewRoot` 的参数，解析方式与 singleton 相同。
+  容器从不关闭它。指针、接口、函数或 channel 为 nil 时报告 `godi.ErrNilInput`。没有输入的容器，
+  `NewRoot()` 不变。运行时 provider 有对应的 `runtime.AddInput`。
 - 生成器新增 `-root <Name>`，用来命名容器类型，适用于已经声明了 `Root`、`NewRoot` 或 `scope` 的包。
   这类冲突会连同位置一起报告。
 - 容器生成到同一个包时，形态 A 接受未导出的构造函数 `newFoo`，对应 `Foo` 和 `foo`。`New{Impl}` 仍然

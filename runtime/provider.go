@@ -66,6 +66,10 @@ func materializeInto(cache map[reflect.Type][]any, t reflect.Type, factories []f
 	instances := make([]any, len(factories))
 	for i, f := range factories {
 		v := f(provider)
+		if in, ok := v.(input); ok {
+			instances[i] = in.value
+			continue
+		}
 		disp.TrackAny(v)
 		instances[i] = v
 	}
@@ -515,6 +519,8 @@ type serviceDescriptor struct {
 type Builder struct {
 	descriptors []serviceDescriptor
 	readOnly    bool
+	inputs      map[reflect.Type]bool
+	inputErr    error // the first invalid AddInput, returned by Build
 }
 
 func NewBuilder() *Builder {
@@ -600,6 +606,9 @@ func AddKeyedTransient[T any](b *Builder, key any, factory func(godi.Provider) T
 
 func (b *Builder) Build() (provider godi.Provider, err error) {
 	b.readOnly = true
+	if b.inputErr != nil {
+		return nil, b.inputErr
+	}
 
 	sf := make(map[reflect.Type][]func(godi.Provider) any)
 	scf := make(map[reflect.Type][]func(godi.Provider) any)

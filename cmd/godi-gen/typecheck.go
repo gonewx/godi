@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -75,6 +77,35 @@ func generatedFileOverlay(dir string) (map[string][]byte, error) {
 		overlay[path] = []byte("package " + name + "\n")
 	}
 	return overlay, nil
+}
+
+// relaxedConstructors returns the generated files among the keys of stubs with
+// the parameters of their constructor (NewRoot, the only package-level function
+// of a container) replaced by ...any. Its body then no longer type-checks, which
+// is fine: errors in generated files are ignored. A file that cannot be read or
+// parsed is left out.
+func relaxedConstructors(stubs map[string][]byte) map[string][]byte {
+	overlay := make(map[string][]byte)
+	for path := range stubs {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
+		if err != nil {
+			continue
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil {
+				open := fset.Position(fn.Type.Params.Opening).Offset
+				end := fset.Position(fn.Type.Params.Closing).Offset
+				overlay[path] = slices.Concat(src[:open+1], []byte("...any"), src[end:])
+				break
+			}
+		}
+	}
+	return overlay
 }
 
 // packageClause returns the package name declared by src, or "" when the

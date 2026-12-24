@@ -22,6 +22,10 @@ version number.
 
 ### Added
 
+- `godi.AddInput[T]` declares a value the caller passes to the container: it becomes a parameter of
+  `NewRoot` and resolves like a singleton. The container never closes it. A nil pointer, interface,
+  func or channel is reported as `godi.ErrNilInput`. Containers without inputs keep `NewRoot()`.
+  The runtime provider has the counterpart `runtime.AddInput`.
 - Generator flag `-root <Name>` names the container type, for a package that already declares
   `Root`, `NewRoot` or `scope`. Such a conflict is reported with its position.
 - Form A accepts the unexported constructor `newFoo` for `Foo` and `foo` when the container is

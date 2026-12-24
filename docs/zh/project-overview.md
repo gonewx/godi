@@ -92,6 +92,9 @@ DSL 提供两种注册形态，交叉三种生命周期与无键/键控：
 | Scoped | `AddScoped[I,Impl]` | `AddScopedFactory[I]` | `AddKeyedScoped[I,Impl]` | `AddKeyedScopedFactory[I]` |
 | Transient | `AddTransient[I,Impl]` | `AddTransientFactory[I]` | `AddKeyedTransient[I,Impl]` | `AddKeyedTransientFactory[I]` |
 
+运行时才知道的值用 `AddInput[T]` 声明：它成为 `NewRoot` 的参数，解析方式与单例相同，
+容器从不关闭它。
+
 ## Provider 接口与自由泛型函数
 
 `Provider` 接口刻意**非泛型**（Go 接口方法不可声明类型参数，AD-5），固定 7 个方法

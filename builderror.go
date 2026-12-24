@@ -11,6 +11,16 @@ import (
 // cycle that passes through them can only be detected at construction time.
 var ErrCircularDependency = errors.New("godi: circular dependency")
 
+// ErrNilInput is what the error of NewRoot matches when an input that must not
+// be nil is (see AddInput).
+var ErrNilInput = errors.New("godi: nil input")
+
+// NilInputError builds the error NewRoot returns for a nil input of the named
+// type. Generated code calls it, so the emitted file needs no fmt import.
+func NilInputError(typeName string) error {
+	return fmt.Errorf("%w: the %s passed to the container is nil", ErrNilInput, typeName)
+}
+
 // CircularDependencyError builds the panic value a generated lazy accessor uses
 // when it is re-entered for service before that service finished constructing.
 // Generated code calls this helper instead of building the error itself, so the

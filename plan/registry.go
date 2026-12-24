@@ -79,6 +79,13 @@ type Service struct {
 	// registration elsewhere could make the accessor return another instance
 	// without any compile error.
 	Positional bool
+	// Input records that the instance is a parameter of NewRoot (godi.AddInput)
+	// rather than something the container builds. Such a service is an unkeyed
+	// singleton without Ctor, FactoryExpr or Deps, and is never released.
+	Input bool
+	// Nilable records that a nil value of an Input is an error: its type is a
+	// pointer, interface, func or channel.
+	Nilable bool
 	// Key holds the key expression source text for keyed registrations (AD-17).
 	// Empty = unkeyed service. The generator reads this from the AST via
 	// format.Node and emits it as a case expression in the keyed switch.
